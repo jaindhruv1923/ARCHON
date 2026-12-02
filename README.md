@@ -162,3 +162,7 @@ Open **[http://localhost:3000](http://localhost:3000)** in your browser:
 
 ## 📜 License
 This project is licensed under the MIT License.
+
+## Operations and Security
+
+Operational guidance for the current Docker Compose stack—including service topology, startup and troubleshooting commands, data persistence, and deployment security considerations—is available in the [Operations and Security Guide](docs/OPERATIONS_AND_SECURITY.md).
