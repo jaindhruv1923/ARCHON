@@ -9,7 +9,7 @@ import requests
 import os
 import base64
 
-def send_sms(to_number, from_number, message):
+def send_sms(to_number: str, from_number: str, message: str) -> bool:
     """
     Sends an SMS message through Twilio
     :param to_number: Recipient phone number in E.164 format
