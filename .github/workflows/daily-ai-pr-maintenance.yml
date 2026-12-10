@@ -7,7 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       pr_count_override:
-        description: 'Number of PRs to open ("auto", "1", "2", or "3")'
+        description: 'Number of PRs to open ("auto", "1", "2", "3", "4", "5")'
+        required: false
+        default: 'auto'
+        type: string
+      commit_count_override:
+        description: 'Total commits across PRs ("auto" for natural 4-24 gradient, or integer)'
         required: false
         default: 'auto'
         type: string
@@ -29,7 +34,7 @@ jobs:
   ai-maintenance:
     name: Generate Variable-Intensity AI Maintenance PRs
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout Host Repository
@@ -54,6 +59,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TARGET_SELF_ONLY: 'false'
+          INCLUDE_PRIVATE_REPOS: 'false'
           AUTO_MERGE: ${{ github.event.inputs.auto_merge || 'true' }}
           PR_COUNT_OVERRIDE: ${{ github.event.inputs.pr_count_override || 'auto' }}
+          COMMIT_COUNT_OVERRIDE: ${{ github.event.inputs.commit_count_override || 'auto' }}
         run: python .github/scripts/ai_pr_generator.py

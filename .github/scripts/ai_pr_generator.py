@@ -1,9 +1,10 @@
-"""Automated Daily AI Code Review & Pull Request Generator.
+"""Automated Daily AI Code Review & Multi-Commit Pull Request Generator.
 
 Selects active repositories under the target GitHub owner, proposes focused,
-non-breaking code improvements via the official google-genai SDK
-(gemini-2.5-flash), strictly validates generated code before committing,
-and opens clean Pull Requests for human review and merging.
+non-breaking code improvements via the official google-genai SDK, strictly
+validates every generated file before committing under the verified GitHub
+account email, groups atomic commits into clean Pull Requests, and merges
+validated PRs into the default branch for genuine daily engineering activity.
 """
 
 from __future__ import annotations
@@ -36,17 +37,19 @@ GEMINI_MODEL_CANDIDATES = (
     "gemini-2.5-flash",
     "gemini-3.5-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
 )
-BOT_NAME = "github-actions[bot]"
-BOT_EMAIL = "41898282+github-actions[bot]@users.noreply.github.com"
+DEFAULT_AUTHOR_NAME = "Dhruv Jain"
+DEFAULT_AUTHOR_EMAIL = "jaindhruv1923@gmail.com"
 PR_LABEL = "ai-maintenance"
 PR_LABEL_COLOR = "0E8A16"
 PR_LABEL_DESCRIPTION = "Automated daily AI code quality maintenance"
 MAX_OPEN_AI_PRS_PER_REPO = 5
-MAX_ATTEMPTS_PER_PR = 3
+MAX_ATTEMPTS_PER_COMMIT = 3
 MIN_SOURCE_BYTES = 120
 MAX_SOURCE_BYTES = 25000
 MAX_SOURCE_LINES = 600
+MIN_COMMIT_PACING_SECONDS = 1.5
 
 SUPPORTED_EXTENSIONS = {
     ".py",
@@ -165,37 +168,87 @@ class MaintenanceProposal(BaseModel):
     )
 
 
-def determine_target_pr_count(override: str) -> int:
-    """Return the daily PR target count from override or weighted gradient.
+def determine_daily_plan(
+    pr_override: str,
+    commit_override: str,
+    target_self_only: bool,
+) -> tuple[int, int]:
+    """Return (target_pr_count, target_total_commits) for this run.
 
-    Weighted probabilities when override is 'auto':
-      - 50% chance: 1 PR (Light review day)
-      - 35% chance: 2 PRs (Moderate review day)
-      - 15% chance: 3 PRs (Deep maintenance day)
+    When both overrides are 'auto':
+      - In multi-repo hub mode (target_self_only=False):
+        Uses a weighted natural grind gradient spanning all 4 GitHub green tiers:
+          * 15% Light day:    2 PRs,  4-7 commits
+          * 25% Moderate day: 3 PRs,  9-14 commits
+          * 30% Heavy day:    3-4 PRs, 15-19 commits
+          * 30% Peak day:     4-5 PRs, 20-24 commits
+      - In self-only flagship mode (target_self_only=True):
+        Opens 1 PR with 3-6 real atomic commits across distinct source files.
     """
-    normalized = (override or "auto").strip().lower()
-    if normalized in ("", "auto"):
-        count = random.choices([1, 2, 3], weights=[50, 35, 15], k=1)[0]
-        tier = {
-            1: "Light review day",
-            2: "Moderate review day",
-            3: "Deep maintenance day",
-        }[count]
-        print(f"[Volume] Auto-selected {count} PR(s) ({tier}).")
-        return count
+    pr_norm = (pr_override or "auto").strip().lower()
+    commit_norm = (commit_override or "auto").strip().lower()
 
-    try:
-        parsed = int(normalized)
-    except ValueError as exc:
-        raise ValueError(
-            f"Invalid pr_count_override '{override}': expected 'auto' or an integer."
-        ) from exc
+    if pr_norm in ("", "auto") and commit_norm in ("", "auto"):
+        if target_self_only:
+            commits = random.randint(3, 6)
+            print(f"[Plan] Flagship repo mode: 1 PR with {commits} real commits.")
+            return 1, commits
 
-    if parsed < 0:
+        tier = random.choices(
+            ["light", "moderate", "heavy", "peak"],
+            weights=[15, 25, 30, 30],
+            k=1,
+        )[0]
+        if tier == "light":
+            prs = 2
+            commits = random.randint(4, 7)
+        elif tier == "moderate":
+            prs = 3
+            commits = random.randint(9, 14)
+        elif tier == "heavy":
+            prs = random.choice([3, 4])
+            commits = random.randint(15, 19)
+        else:
+            prs = random.choice([4, 5])
+            commits = random.randint(20, 24)
+
+        print(
+            f"[Plan] Auto-selected '{tier}' grind day: {prs} PR(s), "
+            f"{commits} target commits."
+        )
+        return prs, commits
+
+    prs = 1 if pr_norm in ("", "auto") else int(pr_norm)
+    if prs < 0:
         raise ValueError("pr_count_override must be non-negative.")
-    clamped = min(parsed, 10)
-    print(f"[Volume] Override selected {clamped} PR(s).")
-    return clamped
+    prs = min(prs, 10)
+
+    if commit_norm in ("", "auto"):
+        commits = prs if prs <= 1 else prs * 3
+    else:
+        commits = int(commit_norm)
+        if commits < 0:
+            raise ValueError("commit_count_override must be non-negative.")
+        commits = min(commits, 30)
+
+    if prs == 0 or commits == 0:
+        return 0, 0
+    if commits < prs:
+        prs = commits
+
+    print(f"[Plan] Override selected: {prs} PR(s), {commits} target commits.")
+    return prs, commits
+
+
+def allocate_commits_per_pr(pr_count: int, total_commits: int) -> list[int]:
+    """Distribute total_commits naturally across pr_count PRs."""
+    if pr_count <= 0 or total_commits <= 0:
+        return []
+    base = total_commits // pr_count
+    rem = total_commits % pr_count
+    allocations = [base + (1 if idx < rem else 0) for idx in range(pr_count)]
+    random.shuffle(allocations)
+    return allocations
 
 
 def should_ignore_path(path: str) -> bool:
@@ -230,29 +283,23 @@ def is_test_file(path: str) -> bool:
     )
 
 
-def compute_test_target_path(source_path: str, existing_paths: set[str]) -> str:
-    """Determine a unique test file path under tests/ for a source file."""
+def compute_test_target_path(source_path: str, existing_paths: set[str]) -> str | None:
+    """Return a clean test file path under tests/, or None if already covered."""
     src = Path(source_path)
     stem = re.sub(r"[^a-zA-Z0-9_]", "_", src.stem).strip("_") or "module"
     suffix = src.suffix.lower()
 
     if suffix == ".py":
-        base_name = f"test_{stem}"
-        candidate = f"tests/{base_name}.py"
-        if candidate in existing_paths:
-            short_hash = uuid.uuid4().hex[:4]
-            candidate = f"tests/{base_name}_{short_hash}.py"
-        return candidate
+        candidate = f"tests/test_{stem}.py"
+    elif suffix in {".ts", ".tsx"}:
+        candidate = f"tests/{stem}.test.ts"
+    elif suffix in {".js", ".jsx"}:
+        candidate = f"tests/{stem}.test.js"
+    else:
+        candidate = f"tests/test_{stem}{suffix}"
 
-    test_ext = ".test.ts" if suffix in {".ts", ".tsx"} else ".test.js"
-    if suffix not in {".js", ".jsx", ".ts", ".tsx"}:
-        test_ext = suffix
-
-    base_name = f"{stem}{test_ext}"
-    candidate = f"tests/{base_name}"
     if candidate in existing_paths:
-        short_hash = uuid.uuid4().hex[:4]
-        candidate = f"tests/{stem}_{short_hash}{test_ext}"
+        return None
     return candidate
 
 
@@ -272,17 +319,7 @@ def validate_generated_code(
     target_path: str,
     is_new_file: bool = False,
 ) -> tuple[bool, str]:
-    """Validate AI-generated source code before creating a branch or PR.
-
-    Checks:
-      1. Output is non-empty and differs from original.
-      2. Output contains no markdown code fences (```).
-      3. Output contains no truncation placeholder comments.
-      4. Line count is at least 70% of original (for existing files) or >= 12
-         non-empty lines (for newly created test files).
-      5. Syntax validation via ast.parse() + py_compile for .py files (plus
-         preservation of top-level symbols), and json.loads() for .json files.
-    """
+    """Validate AI-generated source code before creating a commit or PR."""
     if not generated_code or not generated_code.strip():
         return False, "Generated output is empty."
 
@@ -376,10 +413,46 @@ class GitHubClient:
 
     def _request(self, method: str, path: str, **kwargs) -> requests.Response:
         url = path if path.startswith("https://") else f"{self.base_url}{path}"
-        response = self.session.request(method, url, timeout=30, **kwargs)
-        return response
+        return self.session.request(method, url, timeout=30, **kwargs)
 
-    def list_active_owner_repos(self, owner: str, host_repo: str) -> list[dict]:
+    def resolve_verified_git_identity(self) -> tuple[str, str]:
+        """Resolve GitHub user name and primary verified email for commit attribution."""
+        env_name = os.environ.get("GIT_AUTHOR_NAME", "").strip()
+        env_email = os.environ.get("GIT_AUTHOR_EMAIL", "").strip()
+        if env_name and env_email:
+            return env_name, env_email
+
+        name = env_name or DEFAULT_AUTHOR_NAME
+        email = env_email
+
+        user_resp = self._request("GET", "/user")
+        if user_resp.status_code == 200:
+            user_data = user_resp.json()
+            name = env_name or user_data.get("name") or user_data.get("login") or name
+            if not email and user_data.get("email"):
+                email = user_data["email"]
+
+        if not email:
+            emails_resp = self._request("GET", "/user/emails")
+            if emails_resp.status_code == 200:
+                emails = emails_resp.json()
+                primary_verified = [
+                    e["email"] for e in emails if e.get("primary") and e.get("verified")
+                ]
+                any_verified = [e["email"] for e in emails if e.get("verified")]
+                if primary_verified:
+                    email = primary_verified[0]
+                elif any_verified:
+                    email = any_verified[0]
+
+        return name, (email or DEFAULT_AUTHOR_EMAIL)
+
+    def list_active_owner_repos(
+        self,
+        owner: str,
+        host_repo: str,
+        include_private: bool = False,
+    ) -> list[dict]:
         """Return non-fork, non-archived repositories with a valid default branch."""
         repos: list[dict] = []
         resp = self._request(
@@ -407,6 +480,8 @@ class GitHubClient:
                 continue
             if repo.get("fork") or repo.get("archived") or repo.get("disabled"):
                 continue
+            if repo.get("private") and not include_private:
+                continue
             if not repo.get("default_branch") or repo.get("size", 0) == 0:
                 continue
             seen.add(full_name)
@@ -416,7 +491,11 @@ class GitHubClient:
             host_resp = self._request("GET", f"/repos/{host_repo}")
             if host_resp.status_code == 200:
                 host_data = host_resp.json()
-                if host_data.get("default_branch") and not host_data.get("archived"):
+                if (
+                    host_data.get("default_branch")
+                    and not host_data.get("archived")
+                    and (include_private or not host_data.get("private"))
+                ):
                     repos.append(host_data)
 
         return repos
@@ -473,23 +552,6 @@ class GitHubClient:
         tree = resp.json().get("tree", [])
         return [item for item in tree if item.get("type") == "blob"]
 
-    def get_file_text(self, repo_full_name: str, branch: str, path: str) -> str | None:
-        """Fetch UTF-8 source text for a repository file."""
-        resp = self._request(
-            "GET",
-            f"/repos/{repo_full_name}/contents/{path}",
-            params={"ref": branch},
-            headers={"Accept": "application/vnd.github.raw+json"},
-        )
-        if resp.status_code != 200:
-            return None
-        if b"\x00" in resp.content:
-            return None
-        try:
-            return resp.content.decode("utf-8")
-        except UnicodeDecodeError:
-            return None
-
     def ensure_label(self, repo_full_name: str) -> None:
         """Create the ai-maintenance label in the target repo if missing."""
         check = self._request("GET", f"/repos/{repo_full_name}/labels/{PR_LABEL}")
@@ -544,7 +606,7 @@ class GitHubClient:
         branch_name: str,
         pr_title: str,
     ) -> bool:
-        """Merge a validated AI maintenance PR and delete its temporary branch."""
+        """Merge PR with merge commit (preserving all branch commits) and clean up."""
         time.sleep(3)
         resp = self._request(
             "PUT",
@@ -616,7 +678,7 @@ def generate_improvement(
     is_new_file: bool,
     model_candidates: list[str] | None = None,
 ) -> tuple[MaintenanceProposal, str]:
-    """Call Gemini to generate a structured maintenance proposal with model fallback."""
+    """Call Gemini with automatic model fallback and rate-limit backoff."""
     prompt = build_gemini_prompt(
         category=category,
         repo_full_name=repo_full_name,
@@ -629,40 +691,65 @@ def generate_improvement(
     last_exc: Exception | None = None
 
     for model_name in candidates:
-        try:
-            response = gemini_client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    system_instruction=(
-                        "You are a senior software engineer performing careful, "
-                        "incremental code maintenance. Return valid JSON matching the "
-                        "requested schema. The updated_code field must contain pure "
-                        "source code with zero markdown code fences and zero emojis."
+        for retry_idx in range(3):
+            try:
+                response = gemini_client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=(
+                            "You are a senior software engineer performing careful, "
+                            "incremental code maintenance. Return valid JSON matching "
+                            "the requested schema. The updated_code field must contain "
+                            "pure source code with zero markdown code fences and zero "
+                            "emojis."
+                        ),
+                        temperature=0.2,
+                        response_mime_type="application/json",
+                        response_schema=MaintenanceProposal,
                     ),
-                    temperature=0.2,
-                    response_mime_type="application/json",
-                    response_schema=MaintenanceProposal,
-                ),
-            )
-            if response.parsed is not None and isinstance(
-                response.parsed, MaintenanceProposal
-            ):
-                return response.parsed, model_name
-            return MaintenanceProposal.model_validate_json(response.text), model_name
-        except Exception as exc:
-            last_exc = exc
-            err_msg = str(exc)
-            if "404" in err_msg or "NOT_FOUND" in err_msg or "no longer available" in err_msg:
-                print(f"[Model] {model_name} unavailable for key; trying next fallback.")
-                continue
-            raise
+                )
+                if response.parsed is not None and isinstance(
+                    response.parsed, MaintenanceProposal
+                ):
+                    return response.parsed, model_name
+                return MaintenanceProposal.model_validate_json(response.text), model_name
+            except Exception as exc:
+                last_exc = exc
+                err_msg = str(exc)
+                if (
+                    "404" in err_msg
+                    or "NOT_FOUND" in err_msg
+                    or "no longer available" in err_msg
+                ):
+                    print(
+                        f"[Model] {model_name} unavailable for key; trying next fallback."
+                    )
+                    break
+                if (
+                    "429" in err_msg
+                    or "RESOURCE_EXHAUSTED" in err_msg
+                    or "503" in err_msg
+                    or "UNAVAILABLE" in err_msg
+                ):
+                    backoff = 4 * (retry_idx + 1)
+                    print(
+                        f"[RateLimit] {model_name} transient limit ({err_msg[:80]}); "
+                        f"retrying in {backoff}s..."
+                    )
+                    time.sleep(backoff)
+                    continue
+                raise
 
     assert last_exc is not None
     raise last_exc
 
 
-def _run_git(args: list[str], cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+def _run_git(
+    args: list[str],
+    cwd: Path,
+    env: dict[str, str],
+) -> subprocess.CompletedProcess:
     """Execute a git command safely without leaking credentials in logs."""
     result = subprocess.run(
         ["git", *args],
@@ -680,16 +767,113 @@ def _run_git(args: list[str], cwd: Path, env: dict[str, str]) -> subprocess.Comp
     return result
 
 
-def commit_and_push_branch(
+def _get_recently_committed_files(repo_dir: Path, env: dict[str, str]) -> set[str]:
+    """Return file paths modified in recent commits of the local clone."""
+    res = subprocess.run(
+        ["git", "log", "-n", "25", "--name-only", "--pretty=format:"],
+        cwd=str(repo_dir),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return set()
+    return {line.strip() for line in res.stdout.splitlines() if line.strip()}
+
+
+def pick_candidate_files(
+    tree_blobs: list[dict],
+    touched_files: set[str],
+    recent_files: set[str],
+) -> list[str]:
+    """Return shuffled eligible source files, prioritizing ones not recently edited."""
+    fresh: list[str] = []
+    stale: list[str] = []
+
+    for blob in tree_blobs:
+        path = blob.get("path", "")
+        size = int(blob.get("size", 0) or 0)
+        if size < MIN_SOURCE_BYTES or size > MAX_SOURCE_BYTES:
+            continue
+        if should_ignore_path(path):
+            continue
+        if path in touched_files:
+            continue
+        if path in recent_files:
+            stale.append(path)
+        else:
+            fresh.append(path)
+
+    random.shuffle(fresh)
+    random.shuffle(stale)
+    return fresh + stale
+
+
+def build_multi_commit_pr_body(
     repo_full_name: str,
-    default_branch: str,
-    branch_name: str,
-    target_path: str,
-    updated_code: str,
-    commit_message: str,
+    commit_records: list[dict],
+) -> str:
+    """Format a clean multi-commit Pull Request summary."""
+    lines = [
+        "### What Was Changed",
+        f"- **Repository:** `{repo_full_name}`",
+        f"- **Atomic Commits Included:** {len(commit_records)}",
+        "",
+    ]
+    for rec in commit_records:
+        lines.append(
+            f"#### {rec['category']}: `{rec['target_path']}` "
+            f"(`{rec['commit_prefix']}`)"
+        )
+        lines.append(rec["what_changed"].strip())
+        lines.append("")
+
+    lines.extend(
+        [
+            "### Why It Improves Code Quality & Reliability",
+            "\n".join(
+                f"- `{rec['target_path']}`: {rec['why_it_improves'].strip()}"
+                for rec in commit_records
+            ),
+            "",
+            "### Review Checklist",
+            "- [ ] Every commit is focused, atomic, and preserves intended behavior.",
+            "- [ ] Type hints, docstrings, edge-case guards, and tests look clean.",
+            "- [ ] Zero secrets, debug artifacts, or unintended deletions introduced.",
+            "",
+            "---",
+            f"*Automated by Daily AI Maintenance (`{commit_records[0]['model_used']}`); "
+            "syntax, symbol-preservation, and truncation guardrails passed on every commit.*",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def execute_repo_pr(
+    gh: GitHubClient,
+    gemini_client: genai.Client,
+    repo_info: dict,
+    tree_blobs: list[dict],
+    touched_files: set[str],
+    target_commits: int,
+    starting_category_idx: int,
+    date_tag: str,
+    author_name: str,
+    author_email: str,
     gh_token: str,
-) -> bool:
-    """Clone repo into a temp directory, commit as github-actions[bot], and push."""
+    auto_merge: bool,
+    active_model_candidates: list[str],
+) -> dict | None:
+    """Clone repo once, generate 1..N validated commits, push branch, open & merge PR."""
+    full_name = repo_info["full_name"]
+    default_branch = repo_info["default_branch"]
+    existing_paths = {b.get("path", "") for b in tree_blobs}
+    short_id = uuid.uuid4().hex[:6]
+    branch_name = f"ai-maint/batch-{date_tag}-{short_id}"
+
+    commit_records: list[dict] = []
+
     with tempfile.TemporaryDirectory(prefix="ai-maint-") as tmp_root:
         tmp_path = Path(tmp_root)
         repo_dir = tmp_path / "repo"
@@ -706,12 +890,12 @@ def commit_and_push_branch(
         git_env["GIT_CONFIG_KEY_1"] = "http.https://github.com/.extraheader"
         git_env["GIT_CONFIG_VALUE_1"] = f"AUTHORIZATION: basic {basic_auth}"
 
-        clone_url = f"https://github.com/{repo_full_name}.git"
+        clone_url = f"https://github.com/{full_name}.git"
         _run_git(
             [
                 "clone",
                 "--depth",
-                "1",
+                "25",
                 "--branch",
                 default_branch,
                 clone_url,
@@ -720,108 +904,209 @@ def commit_and_push_branch(
             cwd=tmp_path,
             env=git_env,
         )
-
         _run_git(["checkout", "-b", branch_name], cwd=repo_dir, env=git_env)
-        _run_git(["config", "user.name", BOT_NAME], cwd=repo_dir, env=git_env)
-        _run_git(["config", "user.email", BOT_EMAIL], cwd=repo_dir, env=git_env)
+        _run_git(["config", "user.name", author_name], cwd=repo_dir, env=git_env)
+        _run_git(["config", "user.email", author_email], cwd=repo_dir, env=git_env)
 
-        dest_file = repo_dir / target_path
-        dest_file.parent.mkdir(parents=True, exist_ok=True)
-        normalized_code = updated_code.rstrip("\r\n") + "\n"
-        dest_file.write_text(normalized_code, encoding="utf-8", newline="\n")
+        recent_files = _get_recently_committed_files(repo_dir, git_env)
+        candidates = pick_candidate_files(tree_blobs, touched_files, recent_files)
+        if not candidates:
+            print(f"[Skip] No eligible source files in {full_name}.")
+            return None
 
-        _run_git(["add", target_path], cwd=repo_dir, env=git_env)
-        diff_check = subprocess.run(
-            ["git", "diff", "--cached", "--quiet"],
-            cwd=str(repo_dir),
-            env=git_env,
-            check=False,
-        )
-        if diff_check.returncode == 0:
-            print(f"[Git] No effective diff for {target_path}; skipping commit.")
-            return False
+        candidate_idx = 0
 
-        _run_git(["commit", "-m", commit_message], cwd=repo_dir, env=git_env)
+        for commit_slot in range(target_commits):
+            cat_idx = (starting_category_idx + commit_slot) % len(CATEGORIES)
+            category = CATEGORIES[cat_idx]
+
+            for attempt in range(1, MAX_ATTEMPTS_PER_COMMIT + 1):
+                if candidate_idx >= len(candidates):
+                    break
+
+                source_path = candidates[candidate_idx]
+                candidate_idx += 1
+
+                if category.slug == "unit-tests" and is_test_file(source_path):
+                    category = CATEGORIES[(cat_idx + 1) % len(CATEGORIES)]
+
+                file_on_disk = repo_dir / source_path
+                if not file_on_disk.is_file():
+                    continue
+                try:
+                    raw_bytes = file_on_disk.read_bytes()
+                    if b"\x00" in raw_bytes:
+                        continue
+                    source_code = raw_bytes.decode("utf-8")
+                except (OSError, UnicodeDecodeError):
+                    continue
+
+                line_count = len(source_code.splitlines())
+                if line_count < 8 or line_count > MAX_SOURCE_LINES:
+                    continue
+
+                is_new_file = category.slug == "unit-tests"
+                target_path = source_path
+                if is_new_file:
+                    computed_test = compute_test_target_path(source_path, existing_paths)
+                    if computed_test is None:
+                        category = CATEGORIES[(cat_idx + 1) % len(CATEGORIES)]
+                        is_new_file = False
+                        target_path = source_path
+                    else:
+                        target_path = computed_test
+
+                print(
+                    f"  [Commit {commit_slot + 1}/{target_commits} | Attempt {attempt}] "
+                    f"{full_name}:{source_path} ({category.title})"
+                )
+
+                try:
+                    proposal, model_used = generate_improvement(
+                        gemini_client=gemini_client,
+                        category=category,
+                        repo_full_name=full_name,
+                        source_path=source_path,
+                        target_path=target_path,
+                        source_code=source_code,
+                        is_new_file=is_new_file,
+                        model_candidates=active_model_candidates,
+                    )
+                    if model_used != active_model_candidates[0]:
+                        active_model_candidates[:] = [model_used] + [
+                            m for m in active_model_candidates if m != model_used
+                        ]
+                except Exception as exc:
+                    print(f"  [Retry] Gemini error on {source_path}: {exc}")
+                    continue
+
+                is_valid, reason = validate_generated_code(
+                    original_code=source_code,
+                    generated_code=proposal.updated_code,
+                    target_path=target_path,
+                    is_new_file=is_new_file,
+                )
+                if not is_valid:
+                    print(f"  [Retry] Guardrail rejected {source_path}: {reason}")
+                    continue
+
+                dest_file = repo_dir / target_path
+                dest_file.parent.mkdir(parents=True, exist_ok=True)
+                normalized_code = proposal.updated_code.rstrip("\r\n") + "\n"
+                dest_file.write_text(normalized_code, encoding="utf-8", newline="\n")
+
+                _run_git(["add", target_path], cwd=repo_dir, env=git_env)
+                diff_check = subprocess.run(
+                    ["git", "diff", "--cached", "--quiet"],
+                    cwd=str(repo_dir),
+                    env=git_env,
+                    check=False,
+                )
+                if diff_check.returncode == 0:
+                    print(f"  [Retry] No effective diff for {target_path}.")
+                    continue
+
+                subject = proposal.commit_summary.strip().rstrip(".")
+                if len(subject) > 65:
+                    subject = subject[:62].rstrip() + "..."
+                commit_msg = f"{category.commit_prefix}: {subject}"
+                _run_git(["commit", "-m", commit_msg], cwd=repo_dir, env=git_env)
+
+                touched_files.add(source_path)
+                existing_paths.add(target_path)
+                commit_records.append(
+                    {
+                        "source_path": source_path,
+                        "target_path": target_path,
+                        "category": category.title,
+                        "commit_prefix": category.commit_prefix,
+                        "commit_msg": commit_msg,
+                        "what_changed": proposal.what_changed,
+                        "why_it_improves": proposal.why_it_improves,
+                        "model_used": model_used,
+                    }
+                )
+                time.sleep(MIN_COMMIT_PACING_SECONDS)
+                break
+
+        if not commit_records:
+            return None
+
         _run_git(["push", "-u", "origin", branch_name], cwd=repo_dir, env=git_env)
-        return True
 
+    if len(commit_records) == 1:
+        only = commit_records[0]
+        pr_title = (
+            f"[AI Maintenance] {only['category']}: Improve "
+            f"{os.path.basename(only['source_path'])}"
+        )
+    else:
+        pr_title = (
+            f"[AI Maintenance] Batch Improvements ({len(commit_records)} commits) "
+            f"in {repo_info['name']}"
+        )
 
-def build_pr_body(
-    category: CategoryConfig,
-    repo_full_name: str,
-    source_path: str,
-    target_path: str,
-    proposal: MaintenanceProposal,
-    is_new_file: bool,
-    model_used: str = GEMINI_MODEL,
-) -> str:
-    """Format a clean Pull Request description with review checklist."""
-    action_label = (
-        f"Added unit test `{target_path}` targeting `{source_path}`"
-        if is_new_file
-        else f"Updated `{target_path}`"
+    pr_body = build_multi_commit_pr_body(full_name, commit_records)
+    pr_data = gh.create_pull_request(
+        repo_full_name=full_name,
+        title=pr_title,
+        head=branch_name,
+        base=default_branch,
+        body=pr_body,
     )
-    return (
-        f"### What Was Changed\n"
-        f"- **Repository:** `{repo_full_name}`\n"
-        f"- **Category:** {category.title}\n"
-        f"- **Scope:** {action_label}\n\n"
-        f"{proposal.what_changed.strip()}\n\n"
-        f"### Why It Improves Code Quality & Reliability\n"
-        f"{proposal.why_it_improves.strip()}\n\n"
-        f"### Review Checklist\n"
-        f"- [ ] Diff is focused, non-breaking, and preserves intended behavior.\n"
-        f"- [ ] Naming, docstrings/types, and edge-case handling look clean.\n"
-        f"- [ ] No secrets, debug artifacts, or unintended file deletions introduced.\n\n"
-        f"---\n"
-        f"*Automated by Daily AI Maintenance (`{model_used}`); syntax and truncation "
-        f"guardrails passed prior to PR creation.*"
-    )
+    pr_url = pr_data.get("html_url", "")
+    pr_number = int(pr_data["number"])
+    print(f"[Success] Opened PR ({len(commit_records)} commits): {pr_url}")
 
+    merged = False
+    merge_sha = None
+    if auto_merge:
+        try:
+            merged = gh.merge_pull_request(
+                repo_full_name=full_name,
+                pr_number=pr_number,
+                branch_name=branch_name,
+                pr_title=pr_title,
+            )
+            if merged:
+                pr_refetch = gh._request("GET", f"/repos/{full_name}/pulls/{pr_number}")
+                if pr_refetch.status_code == 200:
+                    merge_sha = pr_refetch.json().get("merge_commit_sha")
+                print(
+                    f"[Merged] Auto-merged PR #{pr_number} into {default_branch} "
+                    f"(preserving all {len(commit_records)} commits)."
+                )
+        except Exception as exc:
+            print(f"[Info] Auto-merge check failed for #{pr_number}: {exc}")
 
-def pick_candidate_files(
-    tree_blobs: list[dict],
-    touched_files: set[str],
-    category: CategoryConfig,
-) -> list[str]:
-    """Filter eligible source files from a repository git tree."""
-    eligible: list[str] = []
-    for blob in tree_blobs:
-        path = blob.get("path", "")
-        size = int(blob.get("size", 0) or 0)
-        if size < MIN_SOURCE_BYTES or size > MAX_SOURCE_BYTES:
-            continue
-        if should_ignore_path(path):
-            continue
-        if path in touched_files:
-            continue
-        if category.slug == "unit-tests" and is_test_file(path):
-            continue
-        eligible.append(path)
-
-    if category.slug == "unit-tests":
-        python_files = [p for p in eligible if p.endswith(".py")]
-        if python_files:
-            random.shuffle(python_files)
-            return python_files
-
-    random.shuffle(eligible)
-    return eligible
+    return {
+        "repo": full_name,
+        "title": pr_title,
+        "url": pr_url,
+        "commits": len(commit_records),
+        "merged": merged,
+        "merge_sha": merge_sha,
+    }
 
 
 def _write_step_summary(opened_prs: list[dict]) -> None:
-    """Append created PR links to GitHub Actions job summary when available."""
+    """Append created PR links and commit counts to GitHub Actions job summary."""
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return
-    lines = ["## Daily AI Maintenance PR Summary\n"]
+    total_commits = sum(pr["commits"] for pr in opened_prs)
+    lines = [
+        "## Daily AI Maintenance PR Summary\n",
+        f"- **PRs Opened:** {len(opened_prs)}\n",
+        f"- **Validated Commits:** {total_commits}\n\n",
+    ]
     if not opened_prs:
         lines.append("No Pull Requests were opened in this run.\n")
     else:
         for pr in opened_prs:
             status = "Merged" if pr.get("merged") else "Open for review"
             lines.append(
-                f"- **{pr['repo']}** ({pr['category']} - {status}): "
+                f"- **{pr['repo']}** ({pr['commits']} commit(s) - {status}): "
                 f"[{pr['title']}]({pr['url']})\n"
             )
     with open(summary_path, "a", encoding="utf-8") as handle:
@@ -842,27 +1127,32 @@ def main() -> int:
         print("ERROR: GH_PAT or GITHUB_TOKEN must be configured.", file=sys.stderr)
         return 1
 
-    if not gh_pat:
-        print(
-            "[Warn] GH_PAT is not set; multi-repo PR creation may be limited to "
-            "the host repository via GITHUB_TOKEN."
-        )
-
     host_repo = os.environ.get("GITHUB_REPOSITORY", "jaindhruv1923/ARCHON").strip()
     owner = host_repo.split("/")[0] if "/" in host_repo else "jaindhruv1923"
     target_self_only = (
         os.environ.get("TARGET_SELF_ONLY", "false").strip().lower() == "true"
     )
+    include_private = (
+        os.environ.get("INCLUDE_PRIVATE_REPOS", "false").strip().lower() == "true"
+    )
     auto_merge = os.environ.get("AUTO_MERGE", "true").strip().lower() == "true"
     pr_override = os.environ.get("PR_COUNT_OVERRIDE", "auto")
+    commit_override = os.environ.get("COMMIT_COUNT_OVERRIDE", "auto")
 
-    target_pr_count = determine_target_pr_count(pr_override)
-    if target_pr_count == 0:
-        print("[Info] Target PR count is 0; exiting cleanly.")
+    target_prs, target_total_commits = determine_daily_plan(
+        pr_override=pr_override,
+        commit_override=commit_override,
+        target_self_only=target_self_only,
+    )
+    if target_prs == 0 or target_total_commits == 0:
+        print("[Info] Target count is 0; exiting cleanly.")
         _write_step_summary([])
         return 0
 
     gh = GitHubClient(gh_token)
+    author_name, author_email = gh.resolve_verified_git_identity()
+    print(f"[Author] Committing as: {author_name} <{author_email}>")
+
     gemini_client = genai.Client(api_key=gemini_api_key)
 
     if target_self_only:
@@ -871,7 +1161,11 @@ def main() -> int:
         repos = [resp.json()]
         print(f"[Discovery] Self-only mode enabled; targeting {host_repo}.")
     else:
-        repos = gh.list_active_owner_repos(owner=owner, host_repo=host_repo)
+        repos = gh.list_active_owner_repos(
+            owner=owner,
+            host_repo=host_repo,
+            include_private=include_private,
+        )
         if not repos:
             print(
                 f"ERROR: No active repositories found for owner '{owner}'.",
@@ -879,233 +1173,100 @@ def main() -> int:
             )
             return 1
         print(
-            f"[Discovery] Found {len(repos)} active non-fork repositories under {owner}."
+            f"[Discovery] Found {len(repos)} active repositories under {owner} "
+            f"(include_private={include_private})."
         )
 
-    repo_open_counts: dict[str, int] = {}
-    repo_touched_files: dict[str, set[str]] = {}
-    repo_trees: dict[str, list[dict]] = {}
-
+    commit_allocations = allocate_commits_per_pr(target_prs, target_total_commits)
     now_utc = datetime.now(timezone.utc)
     day_of_year = now_utc.timetuple().tm_yday
     date_tag = now_utc.strftime("%Y%m%d")
 
-    opened_prs: list[dict] = []
-    encountered_generation_failure = False
+    repo_open_counts: dict[str, int] = {}
+    repo_touched_files: dict[str, set[str]] = {}
+    repo_trees: dict[str, list[dict]] = {}
     active_model_candidates = list(GEMINI_MODEL_CANDIDATES)
+    opened_prs: list[dict] = []
+    used_repos_this_run: set[str] = set()
+    encountered_error = False
 
-    for pr_slot in range(target_pr_count):
-        category = CATEGORIES[(day_of_year + pr_slot) % len(CATEGORIES)]
+    for pr_slot, commits_for_pr in enumerate(commit_allocations):
         print(
-            f"\n[PR {pr_slot + 1}/{target_pr_count}] Category: {category.title} "
-            f"({category.slug})"
+            f"\n[PR {pr_slot + 1}/{len(commit_allocations)}] Target commits: "
+            f"{commits_for_pr}"
         )
 
-        pr_created = False
-        used_files_this_attempt: set[tuple[str, str]] = set()
+        # Prefer distinct repos across PRs in the same day when available
+        pool = [r for r in repos if r["full_name"] not in used_repos_this_run]
+        if not pool:
+            pool = repos[:]
+        random.shuffle(pool)
 
-        for attempt in range(1, MAX_ATTEMPTS_PER_PR + 1):
-            shuffled_repos = repos[:]
-            random.shuffle(shuffled_repos)
+        pr_opened = False
+        for repo_info in pool:
+            full_name = repo_info["full_name"]
+            default_branch = repo_info["default_branch"]
 
-            chosen_repo: dict | None = None
-            chosen_source_path: str | None = None
-
-            for repo_info in shuffled_repos:
-                full_name = repo_info["full_name"]
-                default_branch = repo_info["default_branch"]
-
-                if full_name not in repo_open_counts:
-                    try:
-                        open_count, touched = gh.get_open_ai_maint_prs(full_name)
-                    except requests.RequestException as exc:
-                        print(f"[Skip] Could not inspect PRs for {full_name}: {exc}")
-                        continue
-                    repo_open_counts[full_name] = open_count
-                    repo_touched_files[full_name] = touched
-
-                if repo_open_counts[full_name] >= MAX_OPEN_AI_PRS_PER_REPO:
-                    print(
-                        f"[Skip] {full_name} already has {repo_open_counts[full_name]} "
-                        f"open {PR_LABEL} PR(s) (limit {MAX_OPEN_AI_PRS_PER_REPO})."
-                    )
+            if full_name not in repo_open_counts:
+                try:
+                    open_count, touched = gh.get_open_ai_maint_prs(full_name)
+                except requests.RequestException as exc:
+                    print(f"[Skip] Could not inspect PRs for {full_name}: {exc}")
                     continue
+                repo_open_counts[full_name] = open_count
+                repo_touched_files[full_name] = touched
 
-                if full_name not in repo_trees:
-                    repo_trees[full_name] = gh.get_repo_tree(full_name, default_branch)
+            if repo_open_counts[full_name] >= MAX_OPEN_AI_PRS_PER_REPO:
+                print(
+                    f"[Skip] {full_name} already has {repo_open_counts[full_name]} "
+                    f"open {PR_LABEL} PR(s) (limit {MAX_OPEN_AI_PRS_PER_REPO})."
+                )
+                continue
 
-                candidates = pick_candidate_files(
+            if full_name not in repo_trees:
+                repo_trees[full_name] = gh.get_repo_tree(full_name, default_branch)
+
+            try:
+                result = execute_repo_pr(
+                    gh=gh,
+                    gemini_client=gemini_client,
+                    repo_info=repo_info,
                     tree_blobs=repo_trees[full_name],
                     touched_files=repo_touched_files[full_name],
-                    category=category,
-                )
-                candidates = [
-                    p for p in candidates if (full_name, p) not in used_files_this_attempt
-                ]
-                if not candidates:
-                    continue
-
-                chosen_repo = repo_info
-                chosen_source_path = candidates[0]
-                break
-
-            if not chosen_repo or not chosen_source_path:
-                print(
-                    f"[Attempt {attempt}/{MAX_ATTEMPTS_PER_PR}] No eligible repo/file "
-                    "available (open PR limits or file filters reached)."
-                )
-                break
-
-            full_name = chosen_repo["full_name"]
-            default_branch = chosen_repo["default_branch"]
-            used_files_this_attempt.add((full_name, chosen_source_path))
-
-            print(
-                f"[Attempt {attempt}/{MAX_ATTEMPTS_PER_PR}] Inspecting "
-                f"{full_name}:{chosen_source_path}"
-            )
-
-            source_code = gh.get_file_text(full_name, default_branch, chosen_source_path)
-            if not source_code:
-                print("[Retry] Empty or unreadable/binary file; trying another.")
-                continue
-
-            line_count = len(source_code.splitlines())
-            if line_count < 8 or line_count > MAX_SOURCE_LINES:
-                print(
-                    f"[Retry] Skipping {chosen_source_path} ({line_count} lines outside "
-                    f"8..{MAX_SOURCE_LINES} range)."
-                )
-                continue
-
-            is_new_file = category.slug == "unit-tests"
-            existing_paths = {b.get("path", "") for b in repo_trees[full_name]}
-            target_path = (
-                compute_test_target_path(chosen_source_path, existing_paths)
-                if is_new_file
-                else chosen_source_path
-            )
-
-            try:
-                proposal, model_used = generate_improvement(
-                    gemini_client=gemini_client,
-                    category=category,
-                    repo_full_name=full_name,
-                    source_path=chosen_source_path,
-                    target_path=target_path,
-                    source_code=source_code,
-                    is_new_file=is_new_file,
-                    model_candidates=active_model_candidates,
-                )
-                if model_used != active_model_candidates[0]:
-                    active_model_candidates = [model_used] + [
-                        m for m in active_model_candidates if m != model_used
-                    ]
-            except Exception as exc:
-                encountered_generation_failure = True
-                print(f"[Retry] Gemini generation error: {exc}")
-                continue
-
-            is_valid, reason = validate_generated_code(
-                original_code=source_code,
-                generated_code=proposal.updated_code,
-                target_path=target_path,
-                is_new_file=is_new_file,
-            )
-            if not is_valid:
-                encountered_generation_failure = True
-                print(f"[Retry] Guardrail rejected output for {chosen_source_path}: {reason}")
-                continue
-
-            short_id = uuid.uuid4().hex[:6]
-            branch_name = f"ai-maint/{category.slug}-{date_tag}-{short_id}"
-            subject = proposal.commit_summary.strip().rstrip(".")
-            if len(subject) > 65:
-                subject = subject[:62].rstrip() + "..."
-            commit_msg = f"{category.commit_prefix}: {subject}"
-
-            try:
-                committed = commit_and_push_branch(
-                    repo_full_name=full_name,
-                    default_branch=default_branch,
-                    branch_name=branch_name,
-                    target_path=target_path,
-                    updated_code=proposal.updated_code,
-                    commit_message=commit_msg,
+                    target_commits=commits_for_pr,
+                    starting_category_idx=day_of_year + pr_slot,
+                    date_tag=date_tag,
+                    author_name=author_name,
+                    author_email=author_email,
                     gh_token=gh_token,
-                )
-                if not committed:
-                    continue
-
-                pr_title = (
-                    f"[AI Maintenance] {category.title}: Improve "
-                    f"{os.path.basename(chosen_source_path)}"
-                )
-                pr_body = build_pr_body(
-                    category=category,
-                    repo_full_name=full_name,
-                    source_path=chosen_source_path,
-                    target_path=target_path,
-                    proposal=proposal,
-                    is_new_file=is_new_file,
-                    model_used=model_used,
-                )
-                pr_data = gh.create_pull_request(
-                    repo_full_name=full_name,
-                    title=pr_title,
-                    head=branch_name,
-                    base=default_branch,
-                    body=pr_body,
+                    auto_merge=auto_merge,
+                    active_model_candidates=active_model_candidates,
                 )
             except Exception as exc:
-                encountered_generation_failure = True
-                print(f"[Retry] Git/PR creation failed for {full_name}: {exc}")
+                encountered_error = True
+                print(f"[Retry] PR workflow failed for {full_name}: {exc}")
                 continue
 
-            pr_url = pr_data.get("html_url", "")
-            pr_number = int(pr_data["number"])
-            print(f"[Success] Opened PR: {pr_url}")
+            if result is None:
+                continue
 
-            merged = False
-            if auto_merge:
-                try:
-                    merged = gh.merge_pull_request(
-                        repo_full_name=full_name,
-                        pr_number=pr_number,
-                        branch_name=branch_name,
-                        pr_title=pr_title,
-                    )
-                    if merged:
-                        print(f"[Merged] Auto-merged PR #{pr_number} into {default_branch}.")
-                except Exception as exc:
-                    print(f"[Info] Auto-merge check failed for #{pr_number}: {exc}")
-
-            opened_prs.append(
-                {
-                    "repo": full_name,
-                    "category": category.title,
-                    "title": pr_title,
-                    "url": pr_url,
-                    "merged": merged,
-                }
-            )
-            if not merged:
+            opened_prs.append(result)
+            used_repos_this_run.add(full_name)
+            if not result["merged"]:
                 repo_open_counts[full_name] += 1
-            repo_touched_files[full_name].add(chosen_source_path)
-            if is_new_file:
-                repo_touched_files[full_name].add(target_path)
-            pr_created = True
+            pr_opened = True
             break
 
-        if not pr_created:
-            print(
-                f"[Warn] Could not open PR {pr_slot + 1}/{target_pr_count} after "
-                f"{MAX_ATTEMPTS_PER_PR} attempts."
-            )
+        if not pr_opened:
+            print(f"[Warn] Could not create PR {pr_slot + 1}/{len(commit_allocations)}.")
 
     _write_step_summary(opened_prs)
-    print(f"\n[Done] Opened {len(opened_prs)}/{target_pr_count} PR(s).")
-    if not opened_prs and encountered_generation_failure:
+    total_commits_done = sum(pr["commits"] for pr in opened_prs)
+    print(
+        f"\n[Done] Opened {len(opened_prs)}/{len(commit_allocations)} PR(s) with "
+        f"{total_commits_done} validated commits."
+    )
+    if not opened_prs and encountered_error:
         return 1
     return 0
 
