@@ -105,6 +105,15 @@ class SearchEngine:
 
     def search(self, query: str, top_k: int = 5) -> dict:
         """Executes BM25, Dense Vector, and Cross-Encoder re-ranking in parallel."""
+        if not query or not isinstance(query, str) or not query.strip():
+            return {
+                "bm25": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}],
+                "dense": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}],
+                "cross_encoder": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}]
+            }
+
+        top_k = max(1, top_k) if isinstance(top_k, int) and top_k > 0 else 5
+
         # 1. BM25 Lexical Search
         bm25_results = []
         if self.bm25 and self.docs_texts:

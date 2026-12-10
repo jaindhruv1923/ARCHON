@@ -22,6 +22,15 @@ export const metadata: Metadata = {
   },
 };
 
+/**
+ * Root layout component for the Archon application.
+ *
+ * Configures global HTML structure, custom font CSS variables, and layout styles.
+ *
+ * @param props - Component properties for the layout route.
+ * @param props.children - Child nodes to render inside the document body.
+ * @returns The root HTML structure wrapping the application layout.
+ */
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
