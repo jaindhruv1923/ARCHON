@@ -3,6 +3,8 @@ import yaml
 import hashlib
 from typing import List, Dict, Any
 
+HTTP_METHODS = {'get', 'post', 'put', 'delete', 'patch', 'options', 'head'}
+
 def compute_chunk_hash(text: str) -> str:
     """Computes a SHA-256 hash fingerprint for chunk deduplication."""
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
@@ -18,7 +20,7 @@ def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict
         if not isinstance(methods, dict):
             continue
         for method, details in methods.items():
-            if method.lower() not in ['get', 'post', 'put', 'delete', 'patch', 'options', 'head']:
+            if method.lower() not in HTTP_METHODS:
                 continue
             if not isinstance(details, dict):
                 continue
