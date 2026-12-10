@@ -2,8 +2,10 @@ name: Daily AI Code Review & PR Maintenance
 
 on:
   schedule:
-    # Runs automatically every day at 12:30 UTC (6:00 PM IST)
-    - cron: '30 12 * * *'
+    # Three staggered IST windows daily (10:00 AM, 03:00 PM, 08:00 PM IST)
+    - cron: '30 4 * * *'
+    - cron: '30 9 * * *'
+    - cron: '30 14 * * *'
   workflow_dispatch:
     inputs:
       pr_count_override:
@@ -12,7 +14,7 @@ on:
         default: 'auto'
         type: string
       commit_count_override:
-        description: 'Total commits across PRs ("auto" for natural 4-24 gradient, or integer)'
+        description: 'Total commits across PRs ("auto" for 21-48 daily gradient, or integer)'
         required: false
         default: 'auto'
         type: string
@@ -38,12 +40,12 @@ jobs:
 
     steps:
       - name: Checkout Host Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 1
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -60,6 +62,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           TARGET_SELF_ONLY: 'false'
           INCLUDE_PRIVATE_REPOS: 'false'
+          WINDOW_SLOTS: '3'
           AUTO_MERGE: ${{ github.event.inputs.auto_merge || 'true' }}
           PR_COUNT_OVERRIDE: ${{ github.event.inputs.pr_count_override || 'auto' }}
           COMMIT_COUNT_OVERRIDE: ${{ github.event.inputs.commit_count_override || 'auto' }}
