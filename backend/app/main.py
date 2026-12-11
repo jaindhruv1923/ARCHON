@@ -7,6 +7,7 @@ import os
 import uuid
 import threading
 import json as json_module
+from typing import Dict, Any, AsyncGenerator
 
 from .config import OLLAMA_URL
 from .chunker import chunk_file
@@ -35,7 +36,7 @@ class QueryRequest(BaseModel):
     model: str = "gemma3:4b"
 
 @app.get("/api/models")
-async def get_models():
+async def get_models() -> Dict[str, Any]:
     async with httpx.AsyncClient() as client:
         try:
             response = await client.get(f"{OLLAMA_URL}/api/tags", timeout=5.0)
@@ -45,7 +46,7 @@ async def get_models():
             return {"models": ["gemma3:4b", "gemma3:12b", "codellama:7b-instruct"]}
 
 @app.get("/api/database")
-def get_database():
+def get_database() -> Dict[str, Any]:
     try:
         if not engine.collection:
             return {"error": "Database not initialized"}
@@ -68,7 +69,7 @@ def get_database():
         return {"error": str(e)}
 
 @app.post("/api/upload")
-async def upload_document(file: UploadFile = File(...)):
+async def upload_document(file: UploadFile = File(...)) -> Dict[str, Any]:
     temp_path = f"temp_{uuid.uuid4()}_{file.filename}"
     with open(temp_path, "wb") as f:
         f.write(await file.read())
@@ -111,11 +112,11 @@ async def upload_document(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/search")
-def run_search(req: QueryRequest):
+def run_search(req: QueryRequest) -> Dict[str, Any]:
     return engine.search(req.query, top_k=5)
 
 @app.post("/api/generate")
-async def generate(req: QueryRequest):
+async def generate(req: QueryRequest) -> StreamingResponse:
     search_results = engine.search(req.query, top_k=3)
     cross_results = search_results.get("cross_encoder", [])
     valid_chunks = [c["text"] for c in cross_results if "text" in c and c.get("score") != "N/A"]
@@ -132,7 +133,7 @@ Provide production-ready code examples with correct endpoints, headers, and requ
 {req.query}
 """
 
-    async def token_stream():
+    async def token_stream() -> AsyncGenerator[str, None]:
         async with httpx.AsyncClient() as client:
             try:
                 async with client.stream(
@@ -147,14 +148,14 @@ Provide production-ready code examples with correct endpoints, headers, and requ
                                 chunk = json_module.loads(line)
                                 token = chunk.get("response", "")
                                 if token:
-                                    yield f"data: {json_module.dumps({'token': token})}\n\n"
+                                    yield f"data: {json_module.dumps({'token': token})}\\n\\n"
                                 if chunk.get("done", False):
-                                    yield f"data: {json_module.dumps({'done': True})}\n\n"
+                                    yield f"data: {json_module.dumps({'done': True})}\\n\\n"
                                     break
                             except json_module.JSONDecodeError:
                                 continue
             except Exception as e:
                 err_msg = str(e) if str(e) else repr(e)
-                yield f"data: {json_module.dumps({'error': f'Ollama Connection Error: {err_msg}'})}\n\n"
+                yield f"data: {json_module.dumps({'error': f'Ollama Connection Error: {err_msg}'})}\\n\\n"
 
     return StreamingResponse(token_stream(), media_type="text/event-stream")
