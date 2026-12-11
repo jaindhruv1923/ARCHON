@@ -75,15 +75,13 @@ def get_database():
         docs = all_docs.get('documents', [])
         metas = all_docs.get('metadatas', [])
         
-        semantic_chunks = []
-        for d, m in zip(docs, metas):
-            if m and m.get("source"):
-                semantic_chunks.append(f"[{m['source']}]\n{d}")
-            else:
-                semantic_chunks.append(d)
+        semantic_chunks = [
+            f"[{m['source']}]\n{d}" if m and m.get("source") else d
+            for d, m in zip(docs, metas)
+        ]
                 
         return {
-            "fixed_chunks": engine.docs_texts if engine.docs_texts else [],
+            "fixed_chunks": engine.docs_texts or [],
             "semantic_chunks": semantic_chunks,
             "count": len(docs)
         }
