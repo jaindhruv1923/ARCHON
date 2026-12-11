@@ -5,9 +5,8 @@
 Automatically sends an SMS message using Twilio API
 """
 
-import requests
 import os
-import base64
+import requests
 
 def send_sms(to_number, from_number, message):
     """
@@ -23,11 +22,6 @@ def send_sms(to_number, from_number, message):
 
     url = f"https://api.twilio.com/2010-04-01/Accounts/{twilio_account_sid}/Messages.json"
     
-    headers = {
-        "Authorization": f"Basic {base64.b64encode(f'{twilio_account_sid}:{twilio_auth_token}'.encode()).decode()}",
-        "Content-Type": "application/x-www-form-urlencoded"
-    }
-    
     payload = {
         "To": to_number,
         "From": from_number,
@@ -35,7 +29,11 @@ def send_sms(to_number, from_number, message):
     }
 
     try:
-        response = requests.post(url, headers=headers, data=payload)
+        response = requests.post(
+            url,
+            auth=(twilio_account_sid, twilio_auth_token),
+            data=payload
+        )
         return response.status_code == 201 and response.text.strip() != 'null'
     except Exception as e:
         print(f"Error sending SMS: {e}")
