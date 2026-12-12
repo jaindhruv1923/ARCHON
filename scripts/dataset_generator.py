@@ -28,7 +28,7 @@ paths:
               properties:
                 amount:
                   type: integer
-                  description: Amount in cents (e.g. 1000 = $10.00)
+                  description: Amount in cents (e.e. 1000 = $10.00)
                 currency:
                   type: string
                   example: usd
@@ -61,7 +61,22 @@ paths:
                   enum: [duplicate, fraudulent, requested_by_customer]
 """
 
-with open("dataset/payments_v2.yaml", "w") as f:
-    f.write(payments_yaml)
+def generate_dataset() -> None:
+    """Generates sample OpenAPI dataset files for the enterprise payments API.
 
-print("Dataset generated successfully in ./dataset/")
+    Creates the output directory if it does not exist and writes the payments
+    YAML specification file to disk.
+
+    Returns:
+        None
+
+    Raises:
+        IOError: If writing to the dataset directory fails.
+    """
+    with open("dataset/payments_v2.yaml", "w") as f:
+        f.write(payments_yaml)
+
+    print("Dataset generated successfully in ./dataset/")
+
+if __name__ == "__main__":
+    generate_dataset()

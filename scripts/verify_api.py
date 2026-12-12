@@ -22,8 +22,9 @@ search_data = r.json()
 print("BM25 top count:", len(search_data.get("bm25", [])))
 print("Dense top count:", len(search_data.get("dense", [])))
 print("Reranked top count:", len(search_data.get("reranked", [])))
-if search_data.get("reranked"):
-    print("Top reranked chunk score:", search_data["reranked"][0].get("score"))
-    print("Top reranked snippet:", search_data["reranked"][0].get("text", "")[:120], "...")
+reranked = search_data.get("reranked")
+if reranked:
+    print("Top reranked chunk score:", reranked[0].get("score"))
+    print("Top reranked snippet:", reranked[0].get("text", "")[:120], "...")
 
 print("\nALL_API_ENDPOINTS_FUNCTIONAL_SUCCESS")
