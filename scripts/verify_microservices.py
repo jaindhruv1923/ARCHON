@@ -1,6 +1,7 @@
 import httpx
 import json
 import time
+from typing import Any, Dict
 
 print("=== Enterprise API Copilot Microservices Verification ===\n")
 
@@ -8,10 +9,10 @@ print("=== Enterprise API Copilot Microservices Verification ===\n")
 print("1. Testing Ingestion Service (http://localhost:8002):")
 try:
     with httpx.Client(base_url="http://localhost:8002", timeout=10.0) as client:
-        r = client.get("/health")
+        r: httpx.Response = client.get("/health")
         print("  /health:", r.status_code, r.json())
         r = client.post("/api/parse-dataset")
-        data = r.json()
+        data: Dict[str, Any] = r.json()
         print("  /api/parse-dataset total chunks:", data.get("total_chunks", 0))
         print("  /api/parse-dataset files:", len(data.get("processed_files", [])))
 except Exception as e:
@@ -24,11 +25,11 @@ try:
         r = client.get("/health")
         print("  /health:", r.status_code, r.json())
         r = client.get("/api/database")
-        db = r.json()
+        db: Dict[str, Any] = r.json()
         print("  /api/database indexed chunks:", db.get("count", len(db.get("fixed_chunks", []))))
         
         r = client.post("/api/search", json={"query": "Stripe create charge", "top_k": 3})
-        search_res = r.json()
+        search_res: Dict[str, Any] = r.json()
         print("  /api/search BM25 results:", len(search_res.get("bm25", [])))
         print("  /api/search Dense results:", len(search_res.get("dense", [])))
         print("  /api/search Cross-Encoder results:", len(search_res.get("cross_encoder", [])))
@@ -49,11 +50,11 @@ try:
         print("  /api/search proxy:", r.status_code, f"Cross-Encoder count: {len(r.json().get('cross_encoder', []))}")
         
         print("  /api/generate SSE stream test (gemma3:4b)...")
-        tokens_received = 0
+        tokens_received: int = 0
         with client.stream("POST", "/api/generate", json={"query": "How to send an SMS in Twilio?", "model": "gemma3:4b"}) as stream:
             for line in stream.iter_lines():
                 if line and line.startswith("data: "):
-                    chunk = json.loads(line[6:])
+                    chunk: Dict[str, Any] = json.loads(line[6:])
                     if chunk.get("token"):
                         tokens_received += 1
                     if chunk.get("done"):
