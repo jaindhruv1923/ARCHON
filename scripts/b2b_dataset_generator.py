@@ -1,12 +1,13 @@
 import yaml
 import json
 import os
+from typing import Dict, Any, List
 
-dataset_dir = "dataset"
+dataset_dir: str = "dataset"
 os.makedirs(dataset_dir, exist_ok=True)
 
 # 1. STRIPE - Massive OpenAPI 3.0 YAML (Multiple Endpoints)
-stripe_openapi = {
+stripe_openapi: Dict[str, Any] = {
     "openapi": "3.0.3",
     "info": {
         "title": "Stripe Full API",
@@ -90,7 +91,7 @@ stripe_openapi = {
 }
 
 # 2. SENDGRID - Legacy Swagger 2.0 JSON (Different Structure)
-sendgrid_swagger2 = {
+sendgrid_swagger2: Dict[str, Any] = {
     "swagger": "2.0",
     "info": {
         "title": "SendGrid V3 API (Swagger 2.0)",
@@ -136,7 +137,7 @@ sendgrid_swagger2 = {
 }
 
 # 3. SLACK - Unstructured Markdown Documentation (Developer Portal Style)
-slack_markdown = """# Slack API Developer Guide
+slack_markdown: str = """# Slack API Developer Guide
 
 Welcome to the Slack API! Unlike traditional REST specs, here is how you use our API.
 
@@ -160,7 +161,7 @@ Returns a list of all users in the workspace.
 """
 
 # 4. TWILIO - Postman Collection Format (Deeply Nested Array Structure)
-twilio_postman = {
+twilio_postman: Dict[str, Any] = {
     "info": {
         "name": "Twilio Communication API",
         "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
