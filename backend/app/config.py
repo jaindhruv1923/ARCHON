@@ -14,7 +14,8 @@ DATA_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_DB_DIR.mkdir(parents=True, exist_ok=True)
 
 # LLM & Embedding Settings
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+raw_ollama_url = os.getenv("OLLAMA_URL", "").strip()
+OLLAMA_URL = raw_ollama_url.rstrip("/") if raw_ollama_url else "http://localhost:11434"
 EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
 CROSS_ENCODER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
 DEFAULT_COLLECTION_NAME = "api_docs_collection"
