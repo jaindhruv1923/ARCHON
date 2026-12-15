@@ -1,10 +1,10 @@
 import os
 
-PORT = int(os.getenv("PORT", "8000"))
-HOST = os.getenv("HOST", "0.0.0.0")
+PORT: int = int(os.getenv("PORT", "8000"))
+HOST: str = os.getenv("HOST", "0.0.0.0")
 
-RAG_SERVICE_URL = os.getenv("RAG_SERVICE_URL", "http://localhost:8001")
-INGESTION_SERVICE_URL = os.getenv("INGESTION_SERVICE_URL", "http://localhost:8002")
-OLLAMA_URL = os.getenv("OLLAMA_URL", "http://localhost:11434")
+RAG_SERVICE_URL: str = os.getenv("RAG_SERVICE_URL", "http://localhost:8001")
+INGESTION_SERVICE_URL: str = os.getenv("INGESTION_SERVICE_URL", "http://localhost:8002")
+OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://localhost:11434")
 
-DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "gemma3:4b")
+DEFAULT_MODEL: str = os.getenv("DEFAULT_MODEL", "gemma3:4b")

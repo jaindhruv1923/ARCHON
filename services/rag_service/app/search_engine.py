@@ -134,10 +134,11 @@ class SearchEngine:
             if len(scores) > 0:
                 top_indices = np.argsort(scores)[::-1][:min(top_k * 2, len(scores))]
                 for i, idx in enumerate(top_indices[:top_k]):
-                    if scores[idx] > 0.0:
+                    score_val = scores[idx]
+                    if score_val > 0.0:
                         bm25_results.append({
                             "rank": i + 1,
-                            "score": f"BM25: {scores[idx]:.2f}",
+                            "score": f"BM25: {score_val:.2f}",
                             "text": self.docs_texts[idx]
                         })
                 for idx in top_indices:
