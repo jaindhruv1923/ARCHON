@@ -26,11 +26,11 @@ class ParseRequest(BaseModel):
     filename: Optional[str] = "document.txt"
 
 @app.get("/health")
-def health():
+def health() -> Dict[str, str]:
     return {"status": "healthy", "service": "ingestion_service", "version": "1.0.0"}
 
 @app.post("/api/parse-file")
-async def parse_file(file: UploadFile = File(...)):
+async def parse_file(file: UploadFile = File(...)) -> Dict[str, Any]:
     """Receives a multipart file upload, parses its schema, and returns enriched semantic chunks."""
     try:
         content_bytes = await file.read()
@@ -45,7 +45,7 @@ async def parse_file(file: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=f"Failed to parse {file.filename}: {str(e)}")
 
 @app.post("/api/parse-dataset")
-def parse_dataset():
+def parse_dataset() -> Dict[str, Any]:
     """Scans the dataset directory and returns normalized chunks for all API specifications."""
     if not os.path.exists(DATASET_DIR):
         return {"status": "error", "message": f"Dataset directory {DATASET_DIR} not found", "chunks": []}
