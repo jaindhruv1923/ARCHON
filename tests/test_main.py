@@ -1,0 +1,96 @@
+import sys
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+
+repo_root = Path(__file__).resolve().parent.parent
+service_dir = repo_root / "services" / "orchestrator_service"
+if str(service_dir) not in sys.path:
+    sys.path.insert(0, str(service_dir))
+if str(repo_root) not in sys.path:
+    sys.path.insert(0, str(repo_root))
+
+from fastapi.testclient import TestClient
+from app.main import app, normalize_workspace_path, get_active_git_branch
+
+class TestOrchestratorMain(unittest.TestCase):
+    def setUp(self):
+        self.client = TestClient(app)
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.temp_path = Path(self.temp_dir.name).resolve()
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_normalize_workspace_path(self):
+        res = normalize_workspace_path("subfolder/file.txt")
+        self.assertTrue(isinstance(res, Path))
+
+    @patch("subprocess.run")
+    def test_get_active_git_branch_success(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="feature/test-branch\n")
+        branch = get_active_git_branch(self.temp_path)
+        self.assertEqual(branch, "feature/test-branch")
+
+    @patch("subprocess.run")
+    def test_get_active_git_branch_failure(self, mock_run):
+        mock_run.side_effect = Exception("git failed")
+        branch = get_active_git_branch(self.temp_path)
+        self.assertEqual(branch, "main")
+
+    @patch("httpx.AsyncClient.get")
+    def test_health_endpoint(self, mock_get):
+        async def mock_resp(*args, **kwargs):
+            mock_res = MagicMock()
+            mock_res.status_code = 200
+            return mock_res
+
+        mock_get.side_effect = mock_resp
+        response = self.client.get("/health")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("status", data)
+        self.assertIn("services", data)
+
+    @patch("httpx.AsyncClient.get")
+    def test_get_models_endpoint(self, mock_get):
+        async def mock_resp(*args, **kwargs):
+            mock_res = MagicMock()
+            mock_res.status_code = 200
+            mock_res.json.return_value = {"models": [{"name": "gemma3:4b"}]}
+            return mock_res
+
+        mock_get.side_effect = mock_resp
+        response = self.client.get("/api/models")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertIn("models", data)
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_file_operations(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+        mock_root.startswith.side_effect = lambda s: str(self.temp_path).startswith(str(s))
+
+        res_create = self.client.post("/api/workspace/create", json={"path": "test.txt", "is_directory": False})
+        self.assertEqual(res_create.status_code, 200)
+
+        res_save = self.client.post("/api/workspace/file", json={"path": "test.txt", "content": "hello world"})
+        self.assertEqual(res_save.status_code, 200)
+
+        res_read = self.client.get("/api/workspace/file?path=test.txt")
+        self.assertEqual(res_read.status_code, 200)
+        self.assertEqual(res_read.json()["content"], "hello world")
+
+        res_rename = self.client.post("/api/workspace/rename", json={"old_path": "test.txt", "new_path": "renamed.txt"})
+        self.assertEqual(res_rename.status_code, 200)
+
+        res_delete = self.client.post("/api/workspace/delete", json={"path": "renamed.txt"})
+        self.assertEqual(res_delete.status_code, 200)
+
+if __name__ == "__main__":
+    unittest.main()
