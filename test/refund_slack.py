@@ -17,6 +17,10 @@ def send_sms(to_number: str, from_number: str, message: str) -> bool:
     :param message: Text of the message
     :return: True if successful, False otherwise
     """
+    if not to_number or not from_number or not message:
+        print("Error sending SMS: missing required parameter(s).")
+        return False
+
     # Get credentials from environment variables or defaults
     twilio_account_sid = os.environ.get("TWILIO_ACCOUNT_SID") or "YOUR_TWILIO_ACCOUNT_SID"
     twilio_auth_token = os.environ.get("TWILIO_AUTH_TOKEN") or "YOUR_TWILIO_AUTH_TOKEN"
@@ -35,7 +39,7 @@ def send_sms(to_number: str, from_number: str, message: str) -> bool:
     }
 
     try:
-        response = requests.post(url, headers=headers, data=payload)
+        response = requests.post(url, headers=headers, data=payload, timeout=10)
         return response.status_code == 201 and response.text.strip() != 'null'
     except Exception as e:
         print(f"Error sending SMS: {e}")
