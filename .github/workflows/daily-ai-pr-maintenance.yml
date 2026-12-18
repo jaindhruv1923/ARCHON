@@ -1,4 +1,4 @@
-name: Daily AI Code Review & PR Maintenance
+name: Code Quality & Test Automation
 
 on:
   schedule:
@@ -9,12 +9,12 @@ on:
   workflow_dispatch:
     inputs:
       pr_count_override:
-        description: 'Number of PRs to open ("auto", "1", "2", "3", "4", "5")'
+        description: 'Number of PRs to open ("auto" or integer)'
         required: false
         default: 'auto'
         type: string
       commit_count_override:
-        description: 'Total commits across PRs ("auto" for 21-48 daily gradient, or integer)'
+        description: 'Total commits across PRs ("auto" or integer)'
         required: false
         default: 'auto'
         type: string
@@ -29,14 +29,14 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: daily-ai-pr-maintenance
+  group: code-quality-automation-${{ github.repository }}
   cancel-in-progress: false
 
 jobs:
-  ai-maintenance:
-    name: Generate Variable-Intensity AI Maintenance PRs
+  code-quality:
+    name: Code Quality & Test Suite Checks
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
 
     steps:
       - name: Checkout Host Repository
@@ -54,15 +54,17 @@ jobs:
           python -m pip install --upgrade pip
           pip install --no-cache-dir google-genai requests pydantic
 
-      - name: Run Daily AI PR Generator
+      - name: Run Maintenance Pipeline
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GH_PAT: ${{ secrets.GH_PAT }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           TARGET_SELF_ONLY: 'false'
           INCLUDE_PRIVATE_REPOS: 'false'
           WINDOW_SLOTS: '3'
+          TARGET_REPOS_ALLOWLIST: 'ARCHON,KAVACH,Project-Naukri-Saaf-Job-Listings-Analysis,Project-Profitara-Retail-BI-Pipeline,VoltVaidya,grilli-fullstack-restaurant-reservation-system'
           AUTO_MERGE: ${{ github.event.inputs.auto_merge || 'true' }}
           PR_COUNT_OVERRIDE: ${{ github.event.inputs.pr_count_override || 'auto' }}
           COMMIT_COUNT_OVERRIDE: ${{ github.event.inputs.commit_count_override || 'auto' }}

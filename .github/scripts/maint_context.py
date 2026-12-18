@@ -152,25 +152,39 @@ def build_file_category_ledger(
     if proc.returncode != 0:
         return applied_categories, touch_counts
 
-    current_tag: str | None = None
+    current_tags: set[str] = set()
     for raw_line in proc.stdout.splitlines():
         line = raw_line.strip()
         if not line:
             continue
         if line.startswith("__SUBJECT__"):
             subject = line[len("__SUBJECT__") :].lower()
+            current_tags = set()
             tag_match = re.search(r"\[([a-z0-9-]+)\]\s*$", subject)
             if tag_match:
-                current_tag = tag_match.group(1)
-            elif ":" in subject:
-                current_tag = subject.split(":", 1)[0].strip()
-            else:
-                current_tag = None
+                current_tags.add(tag_match.group(1))
+            if ":" in subject:
+                prefix = subject.split(":", 1)[0].split("(", 1)[0].strip()
+                current_tags.add(prefix)
+            if "type hint" in subject or "annotation" in subject or "interface" in subject:
+                current_tags.add("type-safety")
+            if "docstring" in subject or "jsdoc" in subject or "document" in subject:
+                current_tags.add("documentation")
+            if "guard" in subject or "validat" in subject or "null" in subject:
+                current_tags.add("defensive-guards")
+            if "test" in subject:
+                current_tags.add("unit-tests")
+            if "timeout" in subject or "context manager" in subject or "utf-8" in subject:
+                current_tags.add("io-safety")
+            if "security" in subject or "safe_load" in subject:
+                current_tags.add("security-hygiene")
+            if "aria" in subject or "accessib" in subject:
+                current_tags.add("frontend-a11y")
             continue
 
         touch_counts[line] += 1
-        if current_tag:
-            applied_categories[line].add(current_tag)
+        if current_tags:
+            applied_categories[line].update(current_tags)
 
     return applied_categories, touch_counts
 

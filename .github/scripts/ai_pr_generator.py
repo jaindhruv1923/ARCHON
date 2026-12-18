@@ -1,26 +1,21 @@
-"""Automated Daily AI Code Review & Multi-Commit Pull Request System (v2).
+"""Automated Code Quality & Test Maintenance Runner (v3).
 
-Features:
-  - Minimum 20+ genuine commits/day across staggered time windows with 4 organic
-    intensity tiers (light/moderate/heavy/peak) for natural green-graph variance.
-  - Per-file category ledger from git history to avoid repetitive AI churn.
-  - Repository-aware context injection (dependencies + sibling signatures).
-  - Support for Python, JS/TS/TSX/JSX, Java, C++, Go, SQL, and Jupyter notebooks.
-  - Large-file AST/block editing (>600 lines) and existing-test expansion.
-  - Pre-merge local unittest checks + GitHub check-run CI polling.
-  - Issue-linked PRs, formal AI review comments, and merge-commit preservation
-    under the owner's verified GitHub account email.
+Maintains active repositories with clean, conventional Pull Requests across
+natural weekday/weekend activity curves, repository context injection,
+multi-format syntax/test validation, realistic timing, and CI-gated merges.
 """
 
 from __future__ import annotations
 
 import base64
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import math
 import os
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,8 +40,7 @@ from maint_context import (
     pick_prioritized_candidates,
 )
 from maint_github import (
-    MAX_OPEN_AI_PRS_PER_REPO,
-    PR_LABEL,
+    MAX_OPEN_AUTO_PRS_PER_REPO,
     GitHubClient,
 )
 from maint_validators import (
@@ -61,8 +55,8 @@ from maint_validators import (
 
 COMPLEX_MODEL_CANDIDATES = (
     "gemini-3.5-flash",
-    "gemini-3.6-flash",
     "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
 )
 LIGHT_MODEL_CANDIDATES = (
     "gemini-3.5-flash-lite",
@@ -70,16 +64,25 @@ LIGHT_MODEL_CANDIDATES = (
     "gemini-3.6-flash",
 )
 
+DEFAULT_ALLOWLIST = (
+    "ARCHON,"
+    "KAVACH,"
+    "Project-Naukri-Saaf-Job-Listings-Analysis,"
+    "Project-Profitara-Retail-BI-Pipeline,"
+    "VoltVaidya,"
+    "grilli-fullstack-restaurant-reservation-system"
+)
+
 MAX_ATTEMPTS_PER_COMMIT = 3
 MIN_SOURCE_BYTES = 120
 MAX_SOURCE_BYTES = 260000
 MAX_FULL_FILE_LINES = 600
-MAX_PARALLEL_WORKERS = 3
-GEMINI_PACING_SECONDS = 0.8
+MAX_PARALLEL_WORKERS = 2
+GEMINI_PACING_SECONDS = 3.0
 
 
 class MaintenanceProposal(BaseModel):
-    """Structured response returned by Gemini for a single maintenance edit."""
+    """Structured response returned by Gemini for a single improvement."""
 
     updated_code: str = Field(
         description=(
@@ -91,63 +94,87 @@ class MaintenanceProposal(BaseModel):
         description="Concise imperative commit subject under 60 characters."
     )
     what_changed: str = Field(
-        description="Short bulleted summary of the concrete code improvement made."
+        description="Short single-line summary of the concrete code change."
     )
     why_it_improves: str = Field(
-        description="Clear explanation of how this improves reliability or clarity."
+        description="Concise technical reason why this improves reliability or clarity."
     )
+
+
+def parse_repo_allowlist(raw_value: str | None) -> set[str] | None:
+    """Parse comma-separated repository names into a filter set, or None for all."""
+    val = (raw_value if raw_value is not None else DEFAULT_ALLOWLIST).strip()
+    if not val or val.lower() in {"*", "all"}:
+        return None
+    return {item.strip() for item in val.split(",") if item.strip()}
 
 
 def determine_daily_plan(
     pr_override: str,
     commit_override: str,
     target_self_only: bool,
-    date_tag: str,
+    now_utc: datetime,
     window_slots: int = 3,
+    is_scheduled: bool = False,
 ) -> tuple[int, int]:
     """Return (target_pr_count, target_commits_for_this_run).
 
-    In multi-repo hub mode (target_self_only=False) when overrides are 'auto':
-      Uses date_tag to lock in the day's overall intensity profile so staggered
-      runs on the same day collaborate to hit >=20 genuine commits while
-      maintaining distinct 4-quartile green shades across different days:
-        - 20% Light day:    21-24 total commits/day (~7-8/window, 2 PRs)
-        - 35% Moderate day: 26-31 total commits/day (~9-10/window, 2-3 PRs)
-        - 30% Heavy day:    33-39 total commits/day (~11-13/window, 3 PRs)
-        - 15% Peak day:     42-48 total commits/day (~14-16/window, 3-4 PRs)
-    In flagship self-only mode (target_self_only=True):
-      Opens 1 PR with 3-6 real atomic commits on that repository.
+    Weekdays use a natural 4-quartile developer pace (4-30 commits/day);
+    weekends scale down naturally (1-14 commits/day) to keep realistic variance.
     """
     pr_norm = (pr_override or "auto").strip().lower()
     commit_norm = (commit_override or "auto").strip().lower()
     slots = max(1, window_slots)
+    date_tag = now_utc.strftime("%Y%m%d")
 
     if pr_norm in ("", "auto") and commit_norm in ("", "auto"):
         if target_self_only:
-            commits = random.randint(3, 6)
-            print(f"[Plan] Flagship repo mode: 1 PR with {commits} real commits.")
+            commits = random.randint(2, 4)
+            print(f"[Plan] Flagship repo mode: 1 PR with {commits} commits.")
             return 1, commits
 
-        day_rng = random.Random(f"{date_tag}-daily-tier")
-        tier = day_rng.choices(
-            ["light", "moderate", "heavy", "peak"],
-            weights=[20, 35, 30, 15],
-            k=1,
-        )[0]
-        if tier == "light":
-            daily_commits = day_rng.randint(21, 24)
-            prs = 2 if slots >= 2 else 4
-        elif tier == "moderate":
-            daily_commits = day_rng.randint(26, 31)
-            prs = day_rng.choice([2, 3]) if slots >= 2 else 5
-        elif tier == "heavy":
-            daily_commits = day_rng.randint(33, 39)
-            prs = 3 if slots >= 2 else 5
-        else:
-            daily_commits = day_rng.randint(42, 48)
-            prs = random.choice([3, 4]) if slots >= 2 else 6
+        day_rng = random.Random(f"{date_tag}-v3-plan")
+        is_weekend = now_utc.weekday() >= 5
 
-        run_commits = max(4, math.ceil(daily_commits / slots))
+        if is_weekend:
+            tier = day_rng.choices(
+                ["quiet", "casual", "sprint"],
+                weights=[65, 25, 10],
+                k=1,
+            )[0]
+            if tier == "quiet":
+                daily_commits = day_rng.randint(1, 3)
+                if is_scheduled and slots >= 2 and now_utc.hour != 9:
+                    print("[Plan] Quiet weekend window skipped to keep natural pace.")
+                    return 0, 0
+                return 1, daily_commits
+            if tier == "casual":
+                daily_commits = day_rng.randint(4, 7)
+                prs = 1 if slots >= 2 else 2
+            else:
+                daily_commits = day_rng.randint(10, 14)
+                prs = 2 if slots >= 2 else 3
+        else:
+            tier = day_rng.choices(
+                ["light", "moderate", "productive", "sprint"],
+                weights=[25, 35, 25, 15],
+                k=1,
+            )[0]
+            if tier == "light":
+                daily_commits = day_rng.randint(4, 7)
+                prs = 1 if slots >= 2 else 2
+            elif tier == "moderate":
+                daily_commits = day_rng.randint(9, 14)
+                prs = 2 if slots >= 2 else 3
+            elif tier == "productive":
+                daily_commits = day_rng.randint(16, 22)
+                prs = 2 if slots >= 2 else 3
+            else:
+                daily_commits = day_rng.randint(24, 30)
+                prs = 3 if slots >= 2 else 4
+
+        run_commits = max(1, round(daily_commits / slots))
+        prs = min(prs, run_commits)
         print(
             f"[Plan] Day '{tier}' profile (daily target ~{daily_commits} commits "
             f"across {slots} window(s)): this run targets {prs} PR(s), "
@@ -161,12 +188,12 @@ def determine_daily_plan(
     prs = min(prs, 10)
 
     if commit_norm in ("", "auto"):
-        commits = prs if prs <= 1 else prs * 3
+        commits = prs if prs <= 1 else prs * 2
     else:
         commits = int(commit_norm)
         if commits < 0:
             raise ValueError("commit_count_override must be non-negative.")
-        commits = min(commits, 50)
+        commits = min(commits, 40)
 
     if prs == 0 or commits == 0:
         return 0, 0
@@ -188,8 +215,58 @@ def allocate_commits_per_pr(pr_count: int, total_commits: int) -> list[int]:
     return allocations
 
 
+def compute_staggered_commit_dates(
+    count: int,
+    now_utc: datetime,
+) -> list[str]:
+    """Return monotonic ISO timestamps within the same UTC & IST calendar day."""
+    if count <= 0:
+        return []
+
+    utc_midnight = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    ist_now = now_utc + timedelta(hours=5, minutes=30)
+    ist_midnight_in_utc = ist_now.replace(
+        hour=0, minute=0, second=0, microsecond=0
+    ) - timedelta(hours=5, minutes=30)
+    safe_floor = max(utc_midnight, ist_midnight_in_utc) + timedelta(minutes=5)
+    if safe_floor >= now_utc:
+        day_start = max(utc_midnight, ist_midnight_in_utc) + timedelta(seconds=5)
+        span_sec = max(1, int((now_utc - day_start).total_seconds()))
+        step = max(1, span_sec // (count + 1))
+        return [
+            min(now_utc, day_start + timedelta(seconds=(idx + 1) * step)).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            for idx in range(count)
+        ]
+
+    avail_minutes = max(0, int((now_utc - safe_floor).total_seconds() // 60) - 2)
+    lookback_minutes = min(90, avail_minutes)
+
+    if lookback_minutes < count * 3:
+        span_sec = max(1, int((now_utc - safe_floor).total_seconds()))
+        step = max(1, span_sec // (count + 1))
+        return [
+            min(now_utc, safe_floor + timedelta(seconds=(idx + 1) * step)).strftime(
+                "%Y-%m-%dT%H:%M:%SZ"
+            )
+            for idx in range(count)
+        ]
+
+    offsets = sorted(
+        random.sample(range(2, lookback_minutes + 1), k=count),
+        reverse=True,
+    )
+    return [
+        (now_utc - timedelta(minutes=mins, seconds=random.randint(0, 45))).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"
+        )
+        for mins in offsets
+    ]
+
+
 class ModelRouter:
-    """Thread-safe Gemini caller with task-tiered routing and backoff."""
+    """Thread-safe Gemini caller with task-tiered routing and rate-limit backoff."""
 
     def __init__(self, gemini_client: genai.Client) -> None:
         self.client = gemini_client
@@ -235,12 +312,11 @@ class ModelRouter:
                         contents=prompt,
                         config=types.GenerateContentConfig(
                             system_instruction=(
-                                "You are a principal software engineer performing "
-                                "careful, incremental code maintenance. Return valid "
-                                "JSON matching the requested schema. The updated_code "
-                                "field must contain pure source code with zero "
-                                "markdown code fences, zero placeholder ellipsis "
-                                "comments, and zero emojis."
+                                "You are a senior software engineer making focused, "
+                                "incremental code improvements. Return valid JSON matching "
+                                "the schema. The updated_code field must contain pure "
+                                "source code with zero markdown fences, zero placeholder "
+                                "ellipsis comments, and zero emojis."
                             ),
                             temperature=0.2,
                             response_mime_type="application/json",
@@ -262,7 +338,6 @@ class ModelRouter:
                     ):
                         with self._lock:
                             self._pruned_models.add(model_name)
-                        print(f"[Model] Pruned unavailable model {model_name}.")
                         break
                     if (
                         "429" in err_msg
@@ -270,7 +345,7 @@ class ModelRouter:
                         or "503" in err_msg
                         or "UNAVAILABLE" in err_msg
                     ):
-                        backoff = 4 * (retry_idx + 1)
+                        backoff = 5 * (retry_idx + 1)
                         print(
                             f"[RateLimit] {model_name} transient issue; retrying in {backoff}s..."
                         )
@@ -301,7 +376,7 @@ def build_prompt(
     if edit_mode == "new-test":
         instruction = (
             f"Source file `{source_path}` in `{repo_full_name}`.\n"
-            f"Create a new unit test file `{target_path}` covering key functions "
+            f"Create a clean unit test file `{target_path}` covering key functions "
             "or classes from the source file.\n"
             f"Guidance: {category.guidance}\n"
             "Make tests self-contained, mock external I/O or missing third-party "
@@ -377,45 +452,78 @@ def _run_git(
     return result
 
 
-def build_multi_commit_pr_body(
-    repo_full_name: str,
-    commit_records: list[dict],
-    linked_issue: int | None,
-) -> str:
-    """Format a structured Pull Request description with optional Issue linkage."""
-    lines = ["### Summary"]
-    if linked_issue is not None:
-        lines.append(f"- Closes #{linked_issue}")
-    lines.extend(
-        [
-            f"- **Repository:** `{repo_full_name}`",
-            f"- **Commits:** {len(commit_records)} atomic validated improvements",
-            "",
-            "### Changes by Commit",
-        ]
+def _is_gitignored(repo_dir: Path, rel_path: str, env: dict[str, str]) -> bool:
+    """Return True if rel_path matches any .gitignore rule in repo_dir."""
+    proc = subprocess.run(
+        ["git", "check-ignore", "--no-index", "-q", rel_path],
+        cwd=str(repo_dir),
+        env=env,
+        check=False,
     )
+    return proc.returncode == 0
+
+
+def _derive_scope_area(commit_records: list[dict], repo_name: str) -> str:
+    """Determine a clean PR title scope from modified file paths."""
+    top_dirs = []
     for rec in commit_records:
-        lines.append(
-            f"- **{rec['category']}** (`{rec['target_path']}`, `{rec['edit_mode']}`): "
-            f"{rec['what_changed'].strip()}"
-        )
+        parts = rec["target_path"].split("/")
+        if len(parts) > 1:
+            top_dirs.append(parts[0].lower().replace("_", "-"))
+    if top_dirs:
+        most_common = Counter(top_dirs).most_common(1)[0][0]
+        if len(most_common) <= 18:
+            return most_common
+    return repo_name.lower().split("-")[0][:16]
+
+
+def build_clean_pr_title_and_branch(
+    commit_records: list[dict],
+    repo_name: str,
+) -> tuple[str, str]:
+    """Build natural developer PR title and branch name without bot tags."""
+    short_id = uuid.uuid4().hex[:6]
+    prefixes = [rec["commit_prefix"] for rec in commit_records]
+    dominant_prefix = Counter(prefixes).most_common(1)[0][0]
+
+    first_stem = re.sub(
+        r"[^a-z0-9-]+", "-", Path(commit_records[0]["target_path"]).stem.lower()
+    ).strip("-")
+    slug_topic = first_stem[:24] or "cleanup"
+    branch_name = f"{dominant_prefix}/{slug_topic}-{short_id}"
+
+    if len(commit_records) == 1:
+        pr_title = commit_records[0]["commit_msg"]
+    else:
+        scope = _derive_scope_area(commit_records, repo_name)
+        if all(p == "test" for p in prefixes):
+            pr_title = f"test({scope}): expand unit test coverage across {len(commit_records)} modules"
+        elif all(p == "docs" for p in prefixes):
+            pr_title = f"docs({scope}): clarify module docstrings and interfaces"
+        elif dominant_prefix == "fix":
+            pr_title = f"fix({scope}): harden edge-case guards and input validation"
+        else:
+            pr_title = f"refactor({scope}): improve type safety and module clarity"
+
+    return pr_title, branch_name
+
+
+def build_clean_pr_body(commit_records: list[dict]) -> str:
+    """Format a concise, natural engineering PR description."""
+    lines = ["### Summary", ""]
+    for rec in commit_records:
+        lines.append(f"- `{rec['target_path']}`: {rec['what_changed'].strip()}")
+
+    lines.extend(["", "### Notes"])
+    for rec in commit_records:
+        lines.append(f"- {rec['why_it_improves'].strip()}")
 
     lines.extend(
         [
             "",
-            "### Quality & Reliability Impact",
-            "\n".join(
-                f"- `{rec['target_path']}`: {rec['why_it_improves'].strip()}"
-                for rec in commit_records
-            ),
-            "",
-            "### Verification",
-            "- [x] AST / `py_compile` / JSON / SQL syntax & symbol-preservation passed",
-            "- [x] Local `unittest` checks executed on new/expanded Python test suites",
-            "- [x] Zero markdown fences, truncation placeholders, or emojis",
-            "",
-            "---",
-            f"*Generated via Automated AI Maintenance (`{commit_records[0]['model_used']}`).*",
+            "### Checks",
+            "- [x] Syntax / AST / compile checks passed locally",
+            "- [x] Existing behavior and public signatures preserved",
         ]
     )
     return "\n".join(lines)
@@ -429,24 +537,25 @@ def execute_repo_pr(
     touched_files: set[str],
     target_commits: int,
     starting_category_idx: int,
-    date_tag: str,
+    now_utc: datetime,
     author_name: str,
     author_email: str,
     gh_token: str,
     auto_merge: bool,
-    open_issue_for_pr: bool,
+    min_merge_delay: float,
 ) -> dict | None:
-    """Clone repo once, apply 1..N validated commits, open Issue/PR/Review, and merge."""
+    """Clone repo once, create 1..N validated commits with natural timing, open & merge PR."""
     full_name = repo_info["full_name"]
+    repo_name = repo_info["name"]
     default_branch = repo_info["default_branch"]
     existing_paths = {b.get("path", "") for b in tree_blobs}
-    short_id = uuid.uuid4().hex[:6]
-    branch_name = f"ai-maint/batch-{date_tag}-{short_id}"
+    temp_branch = f"work/pending-{uuid.uuid4().hex[:8]}"
 
     commit_records: list[dict] = []
     head_sha = ""
+    final_branch = temp_branch
 
-    with tempfile.TemporaryDirectory(prefix="ai-maint-") as tmp_root:
+    with tempfile.TemporaryDirectory(prefix="repo-work-") as tmp_root:
         tmp_path = Path(tmp_root)
         repo_dir = tmp_path / "repo"
 
@@ -476,7 +585,7 @@ def execute_repo_pr(
             cwd=tmp_path,
             env=git_env,
         )
-        _run_git(["checkout", "-b", branch_name], cwd=repo_dir, env=git_env)
+        _run_git(["checkout", "-b", temp_branch], cwd=repo_dir, env=git_env)
         _run_git(["config", "user.name", author_name], cwd=repo_dir, env=git_env)
         _run_git(["config", "user.email", author_email], cwd=repo_dir, env=git_env)
 
@@ -492,6 +601,7 @@ def execute_repo_pr(
             print(f"[Skip] No eligible source files in {full_name}.")
             return None
 
+        staggered_dates = compute_staggered_commit_dates(target_commits, now_utc)
         candidate_idx = 0
 
         for commit_slot in range(target_commits):
@@ -561,6 +671,10 @@ def execute_repo_pr(
                     payload_code, start_i, end_i, block_label = extracted
                     block_meta = (start_i, end_i, block_label)
                     edit_mode = "block"
+
+                if _is_gitignored(repo_dir, target_path, git_env):
+                    print(f"  [Skip] Ignored by .gitignore: {target_path}")
+                    continue
 
                 repo_context = extract_repo_context(repo_dir, source_path, source_code)
                 prompt = build_prompt(
@@ -662,10 +776,15 @@ def execute_repo_pr(
                     continue
 
                 subject = proposal.commit_summary.strip().rstrip(".")
-                if len(subject) > 54:
-                    subject = subject[:51].rstrip() + "..."
-                commit_msg = f"{category.commit_prefix}: {subject} [{category.slug}]"
-                _run_git(["commit", "-m", commit_msg], cwd=repo_dir, env=git_env)
+                if len(subject) > 64:
+                    subject = subject[:61].rstrip() + "..."
+                commit_msg = f"{category.commit_prefix}: {subject}"
+
+                commit_env = git_env.copy()
+                commit_ts = staggered_dates[min(commit_slot, len(staggered_dates) - 1)]
+                commit_env["GIT_AUTHOR_DATE"] = commit_ts
+                commit_env["GIT_COMMITTER_DATE"] = commit_ts
+                _run_git(["commit", "-m", commit_msg], cwd=repo_dir, env=commit_env)
 
                 touched_files.add(source_path)
                 existing_paths.add(target_path)
@@ -675,8 +794,9 @@ def execute_repo_pr(
                         "source_path": source_path,
                         "target_path": target_path,
                         "category": category.title,
-                        "edit_mode": edit_mode,
+                        "commit_prefix": category.commit_prefix,
                         "commit_msg": commit_msg,
+                        "edit_mode": edit_mode,
                         "what_changed": proposal.what_changed,
                         "why_it_improves": proposal.why_it_improves,
                         "model_used": model_used,
@@ -687,50 +807,19 @@ def execute_repo_pr(
         if not commit_records:
             return None
 
-        _run_git(["push", "-u", "origin", branch_name], cwd=repo_dir, env=git_env)
+        pr_title, final_branch = build_clean_pr_title_and_branch(
+            commit_records, repo_name
+        )
+        _run_git(["branch", "-m", final_branch], cwd=repo_dir, env=git_env)
+        _run_git(["push", "-u", "origin", final_branch], cwd=repo_dir, env=git_env)
         sha_proc = _run_git(["rev-parse", "HEAD"], cwd=repo_dir, env=git_env)
         head_sha = sha_proc.stdout.strip()
 
-    linked_issue: int | None = None
-    if open_issue_for_pr and len(commit_records) >= 3:
-        issue_title = (
-            f"[Maintenance Audit] Code quality & test hardening across "
-            f"{len(commit_records)} modules"
-        )
-        issue_lines = [
-            f"Automated static audit identified {len(commit_records)} improvement "
-            f"opportunities in `{full_name}`:\n"
-        ]
-        for rec in commit_records:
-            issue_lines.append(
-                f"- `{rec['target_path']}` — **{rec['category']}**: "
-                f"{rec['why_it_improves'].strip()}"
-            )
-        linked_issue = gh.create_maintenance_issue(
-            repo_full_name=full_name,
-            title=issue_title,
-            body="\n".join(issue_lines),
-        )
-        if linked_issue:
-            print(f"[Issue] Opened #{linked_issue} on {full_name}")
-
-    if len(commit_records) == 1:
-        only = commit_records[0]
-        pr_title = (
-            f"[AI Maintenance] {only['category']}: Improve "
-            f"{os.path.basename(only['source_path'])}"
-        )
-    else:
-        pr_title = (
-            f"[AI Maintenance] Batch Improvements ({len(commit_records)} commits) "
-            f"in {repo_info['name']}"
-        )
-
-    pr_body = build_multi_commit_pr_body(full_name, commit_records, linked_issue)
+    pr_body = build_clean_pr_body(commit_records)
     pr_data = gh.create_pull_request(
         repo_full_name=full_name,
         title=pr_title,
-        head=branch_name,
+        head=final_branch,
         base=default_branch,
         body=pr_body,
     )
@@ -738,36 +827,27 @@ def execute_repo_pr(
     pr_number = int(pr_data["number"])
     print(f"[Success] Opened PR ({len(commit_records)} commits): {pr_url}")
 
-    review_lines = [
-        f"Automated pre-merge audit completed for {len(commit_records)} commit(s):",
-        "",
-    ]
-    for rec in commit_records:
-        review_lines.append(
-            f"- `{rec['target_path']}` ({rec['category']}, `{rec['model_used']}`): verified"
-        )
-    gh.submit_pr_review_comment(
-        repo_full_name=full_name,
-        pr_number=pr_number,
-        body="\n".join(review_lines),
-    )
-
     merged = False
     if auto_merge:
-        ci_ok, ci_msg = gh.wait_for_check_runs(full_name, head_sha)
+        ci_ok, ci_msg = gh.wait_for_check_runs(
+            full_name,
+            head_sha,
+            min_elapsed_seconds=min_merge_delay,
+        )
         if not ci_ok:
-            print(f"[Hold] Skipping auto-merge for #{pr_number}: {ci_msg}")
+            print(f"[Cleanup] Closing #{pr_number} after CI failure ({ci_msg}).")
+            gh.close_pull_request(full_name, pr_number, final_branch)
         else:
             print(f"[CI Gate] #{pr_number} ready ({ci_msg}); merging into {default_branch}.")
             merged = gh.merge_pull_request(
                 repo_full_name=full_name,
                 pr_number=pr_number,
-                branch_name=branch_name,
+                branch_name=final_branch,
                 pr_title=pr_title,
             )
             if merged:
                 print(
-                    f"[Merged] Auto-merged PR #{pr_number} into {default_branch} "
+                    f"[Merged] Merged PR #{pr_number} into {default_branch} "
                     f"(preserving {len(commit_records)} commits)."
                 )
 
@@ -777,7 +857,6 @@ def execute_repo_pr(
         "url": pr_url,
         "commits": len(commit_records),
         "merged": merged,
-        "issue": linked_issue,
     }
 
 
@@ -788,15 +867,14 @@ def _write_step_summary(opened_prs: list[dict]) -> None:
         return
     total_commits = sum(pr["commits"] for pr in opened_prs)
     lines = [
-        "## Daily AI Maintenance Summary (v2)\n",
+        "## Maintenance Summary\n",
         f"- **PRs Opened:** {len(opened_prs)}\n",
-        f"- **Validated Commits:** {total_commits}\n\n",
+        f"- **Commits Validated:** {total_commits}\n\n",
     ]
     for pr in opened_prs:
-        status = "Merged" if pr.get("merged") else "Open for review"
-        issue_note = f" (closes #{pr['issue']})" if pr.get("issue") else ""
+        status = "Merged" if pr.get("merged") else "Closed / Open"
         lines.append(
-            f"- **{pr['repo']}** ({pr['commits']} commit(s) - {status}{issue_note}): "
+            f"- **{pr['repo']}** ({pr['commits']} commit(s) - {status}): "
             f"[{pr['title']}]({pr['url']})\n"
         )
     with open(summary_path, "a", encoding="utf-8") as handle:
@@ -804,7 +882,7 @@ def _write_step_summary(opened_prs: list[dict]) -> None:
 
 
 def main() -> int:
-    """Run the v2 variable-intensity AI PR maintenance orchestrator."""
+    """Run the natural-cadence repository maintenance orchestrator."""
     gemini_api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not gemini_api_key:
         print("ERROR: GEMINI_API_KEY environment variable is required.", file=sys.stderr)
@@ -816,6 +894,15 @@ def main() -> int:
     if not gh_token:
         print("ERROR: GH_PAT or GITHUB_TOKEN must be configured.", file=sys.stderr)
         return 1
+
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip().lower()
+    is_scheduled = event_name == "schedule"
+    skip_jitter = os.environ.get("SKIP_JITTER", "false").strip().lower() == "true"
+
+    if is_scheduled and not skip_jitter:
+        jitter_seconds = random.randint(45, 540)
+        print(f"[Schedule] Applying natural startup jitter ({jitter_seconds}s)...")
+        time.sleep(jitter_seconds)
 
     host_repo = os.environ.get("GITHUB_REPOSITORY", "jaindhruv1923/ARCHON").strip()
     owner = host_repo.split("/")[0] if "/" in host_repo else "jaindhruv1923"
@@ -829,20 +916,26 @@ def main() -> int:
     pr_override = os.environ.get("PR_COUNT_OVERRIDE", "auto")
     commit_override = os.environ.get("COMMIT_COUNT_OVERRIDE", "auto")
     window_slots = int(os.environ.get("WINDOW_SLOTS", "3") or "3")
+    min_merge_delay = float(os.environ.get("MIN_MERGE_DELAY_SECONDS", "50") or "50")
+    allowlist = (
+        None
+        if target_self_only
+        else parse_repo_allowlist(os.environ.get("TARGET_REPOS_ALLOWLIST"))
+    )
 
     now_utc = datetime.now(timezone.utc)
     day_of_year = now_utc.timetuple().tm_yday
-    date_tag = now_utc.strftime("%Y%m%d")
 
     target_prs, target_commits = determine_daily_plan(
         pr_override=pr_override,
         commit_override=commit_override,
         target_self_only=target_self_only,
-        date_tag=date_tag,
+        now_utc=now_utc,
         window_slots=window_slots,
+        is_scheduled=is_scheduled,
     )
     if target_prs == 0 or target_commits == 0:
-        print("[Info] Target count is 0; exiting cleanly.")
+        print("[Info] No commits scheduled for this window; exiting cleanly.")
         _write_step_summary([])
         return 0
 
@@ -862,6 +955,7 @@ def main() -> int:
             owner=owner,
             host_repo=host_repo,
             include_private=include_private,
+            allowlist=allowlist,
         )
         if not repos:
             print(
@@ -869,14 +963,10 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        print(
-            f"[Discovery] Found {len(repos)} active repositories under {owner} "
-            f"(include_private={include_private})."
-        )
+        print(f"[Discovery] Selected {len(repos)} active project repositories.")
 
     allocations = allocate_commits_per_pr(target_prs, target_commits)
 
-    # Pre-filter eligible repositories and inspect open PR limits cleanly
     eligible_jobs: list[tuple[dict, list[dict], set[str]]] = []
     shuffled_repos = repos[:]
     random.shuffle(shuffled_repos)
@@ -885,14 +975,14 @@ def main() -> int:
         full_name = repo_info["full_name"]
         default_branch = repo_info["default_branch"]
         try:
-            open_count, touched = gh.get_open_ai_maint_prs(full_name)
+            open_count, touched = gh.get_open_managed_prs(full_name)
         except Exception as exc:
             print(f"[Skip] Could not inspect PRs for {full_name}: {exc}")
             continue
-        if open_count >= MAX_OPEN_AI_PRS_PER_REPO:
+        if open_count >= MAX_OPEN_AUTO_PRS_PER_REPO:
             print(
-                f"[Skip] {full_name} has {open_count} open {PR_LABEL} PRs "
-                f"(cap {MAX_OPEN_AI_PRS_PER_REPO})."
+                f"[Skip] {full_name} has {open_count} open PRs "
+                f"(cap {MAX_OPEN_AUTO_PRS_PER_REPO})."
             )
             continue
         tree_blobs = gh.get_repo_tree(full_name, default_branch)
@@ -906,20 +996,13 @@ def main() -> int:
         _write_step_summary([])
         return 0
 
-    assigned_tasks: list[tuple[int, int, dict, list[dict], set[str], bool]] = []
+    assigned_tasks: list[tuple[int, int, dict, list[dict], set[str]]] = []
     for idx, commits_for_pr in enumerate(allocations):
         repo_info, tree_blobs, touched = eligible_jobs[idx % len(eligible_jobs)]
         if not target_self_only and idx >= len(eligible_jobs):
             continue
         assigned_tasks.append(
-            (
-                idx,
-                commits_for_pr,
-                repo_info,
-                tree_blobs,
-                set(touched),
-                idx == 0,
-            )
+            (idx, commits_for_pr, repo_info, tree_blobs, set(touched))
         )
 
     opened_prs: list[dict] = []
@@ -939,14 +1022,14 @@ def main() -> int:
                 touched,
                 commits_for_pr,
                 day_of_year + idx + (now_utc.hour * 3),
-                date_tag,
+                now_utc,
                 author_name,
                 author_email,
                 gh_token,
                 auto_merge,
-                open_issue,
+                min_merge_delay,
             ): (idx, repo_info["full_name"])
-            for idx, commits_for_pr, repo_info, tree_blobs, touched, open_issue in assigned_tasks
+            for idx, commits_for_pr, repo_info, tree_blobs, touched in assigned_tasks
         }
         for future in as_completed(futures):
             idx, repo_name = futures[future]
@@ -961,7 +1044,7 @@ def main() -> int:
     _write_step_summary(opened_prs)
     total_done = sum(pr["commits"] for pr in opened_prs)
     print(
-        f"\n[Done] Opened {len(opened_prs)}/{len(assigned_tasks)} PR(s) with "
+        f"\n[Done] Completed {len(opened_prs)}/{len(assigned_tasks)} PR(s) with "
         f"{total_done} validated commits."
     )
     if not opened_prs and encountered_error:

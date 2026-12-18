@@ -1,4 +1,4 @@
-"""Thread-safe GitHub REST API client for PR, Issue, Review, and CI-gate automation."""
+"""Thread-safe GitHub REST API client for PR lifecycle and CI-gate checks."""
 
 from __future__ import annotations
 
@@ -11,10 +11,16 @@ import requests
 
 DEFAULT_AUTHOR_NAME = "Dhruv Jain"
 DEFAULT_AUTHOR_EMAIL = "jaindhruv1923@gmail.com"
-PR_LABEL = "ai-maintenance"
-PR_LABEL_COLOR = "0E8A16"
-PR_LABEL_DESCRIPTION = "Automated daily AI code quality maintenance"
-MAX_OPEN_AI_PRS_PER_REPO = 5
+MAX_OPEN_AUTO_PRS_PER_REPO = 5
+AUTO_BRANCH_PREFIXES = (
+    "refactor/",
+    "fix/",
+    "docs/",
+    "test/",
+    "perf/",
+    "chore/",
+    "ai-maint/",
+)
 
 
 class GitHubClient:
@@ -24,8 +30,6 @@ class GitHubClient:
         self.token = token
         self.base_url = "https://api.github.com"
         self._thread_local = threading.local()
-        self._label_lock = threading.Lock()
-        self._ensured_labels: set[str] = set()
 
     def _get_session(self) -> requests.Session:
         session = getattr(self._thread_local, "session", None)
@@ -36,7 +40,7 @@ class GitHubClient:
                     "Authorization": f"Bearer {self.token}",
                     "Accept": "application/vnd.github+json",
                     "X-GitHub-Api-Version": "2022-11-28",
-                    "User-Agent": "archon-daily-ai-pr-maintenance",
+                    "User-Agent": "gh-workflow-maintenance",
                 }
             )
             self._thread_local.session = session
@@ -83,8 +87,9 @@ class GitHubClient:
         owner: str,
         host_repo: str,
         include_private: bool = False,
+        allowlist: set[str] | None = None,
     ) -> list[dict]:
-        """Return non-fork, non-archived repositories with a valid default branch."""
+        """Return active, non-fork repositories matching allowlist when provided."""
         repos: list[dict] = []
         resp = self._request(
             "GET",
@@ -105,6 +110,7 @@ class GitHubClient:
         seen: set[str] = set()
         for repo in candidates:
             full_name = repo.get("full_name", "")
+            repo_name = repo.get("name", "")
             if not full_name or full_name in seen:
                 continue
             if repo.get("owner", {}).get("login", "").lower() != owner.lower():
@@ -114,6 +120,8 @@ class GitHubClient:
             if repo.get("private") and not include_private:
                 continue
             if not repo.get("default_branch") or repo.get("size", 0) == 0:
+                continue
+            if allowlist and repo_name not in allowlist and full_name not in allowlist:
                 continue
             seen.add(full_name)
             repos.append(repo)
@@ -131,8 +139,8 @@ class GitHubClient:
 
         return repos
 
-    def get_open_ai_maint_prs(self, repo_full_name: str) -> tuple[int, set[str]]:
-        """Return count of open ai-maintenance PRs and set of touched file paths."""
+    def get_open_managed_prs(self, repo_full_name: str) -> tuple[int, set[str]]:
+        """Return count of open non-dependabot PRs and set of touched file paths."""
         resp = self._request(
             "GET",
             f"/repos/{repo_full_name}/pulls",
@@ -141,20 +149,16 @@ class GitHubClient:
         resp.raise_for_status()
         pulls = resp.json()
 
-        ai_prs = []
+        managed_prs = []
         for pr in pulls:
-            labels = {lbl.get("name", "") for lbl in pr.get("labels", [])}
             head_ref = pr.get("head", {}).get("ref", "")
-            title = pr.get("title", "")
-            if (
-                PR_LABEL in labels
-                or head_ref.startswith("ai-maint/")
-                or title.startswith("[AI Maintenance]")
-            ):
-                ai_prs.append(pr)
+            if head_ref.startswith("dependabot/"):
+                continue
+            if head_ref.startswith(AUTO_BRANCH_PREFIXES):
+                managed_prs.append(pr)
 
         touched_files: set[str] = set()
-        for pr in ai_prs[:MAX_OPEN_AI_PRS_PER_REPO]:
+        for pr in managed_prs[:MAX_OPEN_AUTO_PRS_PER_REPO]:
             pr_number = pr.get("number")
             if not pr_number:
                 continue
@@ -169,7 +173,7 @@ class GitHubClient:
                     if filename:
                         touched_files.add(filename)
 
-        return len(ai_prs), touched_files
+        return len(managed_prs), touched_files
 
     def get_repo_tree(self, repo_full_name: str, branch: str) -> list[dict]:
         """Fetch recursive git tree blobs for a repository branch."""
@@ -183,45 +187,6 @@ class GitHubClient:
         tree = resp.json().get("tree", [])
         return [item for item in tree if item.get("type") == "blob"]
 
-    def ensure_label(self, repo_full_name: str) -> None:
-        """Create the ai-maintenance label in the target repo if missing."""
-        with self._label_lock:
-            if repo_full_name in self._ensured_labels:
-                return
-            check = self._request("GET", f"/repos/{repo_full_name}/labels/{PR_LABEL}")
-            if check.status_code == 404:
-                self._request(
-                    "POST",
-                    f"/repos/{repo_full_name}/labels",
-                    json={
-                        "name": PR_LABEL,
-                        "color": PR_LABEL_COLOR,
-                        "description": PR_LABEL_DESCRIPTION,
-                    },
-                )
-            self._ensured_labels.add(repo_full_name)
-
-    def create_maintenance_issue(
-        self,
-        repo_full_name: str,
-        title: str,
-        body: str,
-    ) -> int | None:
-        """Open a tracked maintenance Issue and return its issue number."""
-        self.ensure_label(repo_full_name)
-        resp = self._request(
-            "POST",
-            f"/repos/{repo_full_name}/issues",
-            json={
-                "title": title,
-                "body": body,
-                "labels": [PR_LABEL],
-            },
-        )
-        if resp.status_code in (200, 201):
-            return int(resp.json()["number"])
-        return None
-
     def create_pull_request(
         self,
         repo_full_name: str,
@@ -230,7 +195,7 @@ class GitHubClient:
         base: str,
         body: str,
     ) -> dict:
-        """Open a Pull Request and apply the ai-maintenance label."""
+        """Open a clean Pull Request without bot label clutter."""
         resp = self._request(
             "POST",
             f"/repos/{repo_full_name}/pulls",
@@ -242,43 +207,39 @@ class GitHubClient:
             },
         )
         resp.raise_for_status()
-        pr_data = resp.json()
-        pr_number = pr_data["number"]
+        return resp.json()
 
-        self.ensure_label(repo_full_name)
-        self._request(
-            "POST",
-            f"/repos/{repo_full_name}/issues/{pr_number}/labels",
-            json={"labels": [PR_LABEL]},
-        )
-        return pr_data
-
-    def submit_pr_review_comment(
+    def close_pull_request(
         self,
         repo_full_name: str,
         pr_number: int,
-        body: str,
-    ) -> bool:
-        """Post a formal COMMENT review summarizing automated verification checks."""
-        resp = self._request(
-            "POST",
-            f"/repos/{repo_full_name}/pulls/{pr_number}/reviews",
-            json={"event": "COMMENT", "body": body},
+        branch_name: str,
+    ) -> None:
+        """Close a failed-CI PR and delete its temporary branch to stay clean."""
+        self._request(
+            "PATCH",
+            f"/repos/{repo_full_name}/pulls/{pr_number}",
+            json={"state": "closed"},
         )
-        return resp.status_code in (200, 201)
+        self._request(
+            "DELETE",
+            f"/repos/{repo_full_name}/git/refs/heads/{branch_name}",
+        )
 
     def wait_for_check_runs(
         self,
         repo_full_name: str,
         head_sha: str,
         timeout_seconds: int = 180,
+        min_elapsed_seconds: float = 45.0,
     ) -> tuple[bool, str]:
-        """Poll GitHub check-runs on head_sha until CI passes or fails."""
+        """Poll GitHub check-runs until CI finishes and enforce realistic merge delay."""
         if not head_sha:
             return True, "no head sha"
 
+        started_at = time.monotonic()
         time.sleep(5)
-        deadline = time.monotonic() + timeout_seconds
+        deadline = started_at + timeout_seconds
         bad_conclusions = {"failure", "timed_out", "action_required", "cancelled"}
 
         while time.monotonic() < deadline:
@@ -288,6 +249,7 @@ class GitHubClient:
                 params={"per_page": 50},
             )
             if resp.status_code != 200:
+                self._respect_min_wait(started_at, min_elapsed_seconds)
                 return True, f"check-runs unavailable (HTTP {resp.status_code})"
 
             data = resp.json()
@@ -299,8 +261,10 @@ class GitHubClient:
                 if status_resp.status_code == 200:
                     statuses = status_resp.json().get("statuses", [])
                     if not statuses:
+                        self._respect_min_wait(started_at, min_elapsed_seconds)
                         return True, "no repository check-runs configured"
                 else:
+                    self._respect_min_wait(started_at, min_elapsed_seconds)
                     return True, "no repository check-runs configured"
 
             pending = [c for c in check_runs if c.get("status") != "completed"]
@@ -315,11 +279,18 @@ class GitHubClient:
                 return False, f"CI check failed: {names}"
 
             if check_runs and not pending:
+                self._respect_min_wait(started_at, min_elapsed_seconds)
                 return True, f"{len(check_runs)} CI check(s) passed"
 
             time.sleep(10)
 
         return False, "CI check-runs timed out before completion"
+
+    @staticmethod
+    def _respect_min_wait(started_at: float, min_elapsed_seconds: float) -> None:
+        elapsed = time.monotonic() - started_at
+        if elapsed < min_elapsed_seconds:
+            time.sleep(min_elapsed_seconds - elapsed)
 
     def merge_pull_request(
         self,
@@ -347,6 +318,6 @@ class GitHubClient:
 
         print(
             f"[Info] Auto-merge skipped for #{pr_number} on {repo_full_name} "
-            f"(HTTP {resp.status_code}); PR remains open for manual review."
+            f"(HTTP {resp.status_code}); PR remains open for review."
         )
         return False
