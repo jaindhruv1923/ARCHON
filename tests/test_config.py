@@ -1,0 +1,60 @@
+import importlib
+import os
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+INGESTION_APP_DIR = BASE_DIR / "services" / "ingestion_service" / "app"
+if str(INGESTION_APP_DIR) not in sys.path:
+    sys.path.insert(0, str(INGESTION_APP_DIR))
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+
+class TestConfig(unittest.TestCase):
+    def setUp(self):
+        self.original_env = dict(os.environ)
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.original_env)
+
+    def test_default_config(self):
+        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=False):
+            import config
+            importlib.reload(config)
+            self.assertEqual(config.PORT, 8002)
+            self.assertEqual(config.HOST, "0.0.0.0")
+            self.assertEqual(config.DATASET_DIR, config.ROOT_DIR / "dataset")
+
+    def test_custom_env_vars(self):
+        env_vars = {
+            "DATASET_DIR": "/custom/dataset",
+            "PORT": "9090",
+            "HOST": "127.0.0.1",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            import config
+            importlib.reload(config)
+            self.assertEqual(config.PORT, 9090)
+            self.assertEqual(config.HOST, "127.0.0.1")
+            self.assertEqual(config.DATASET_DIR, Path("/custom/dataset"))
+
+    def test_invalid_port_fallback(self):
+        env_vars = {"PORT": "invalid_port"}
+        with patch.dict(os.environ, env_vars, clear=True):
+            import config
+            importlib.reload(config)
+            self.assertEqual(config.PORT, 8002)
+
+    def test_docker_dataset_dir_fallback(self):
+        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", side_effect=lambda p: p == "/dataset"):
+            import config
+            importlib.reload(config)
+            self.assertEqual(config.DATASET_DIR, Path("/dataset"))
+
+
+if __name__ == "__main__":
+    unittest.main()

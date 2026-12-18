@@ -1,5 +1,4 @@
 import sys
-import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +25,7 @@ class TestOrchestratorMain(unittest.TestCase):
 
     def test_normalize_workspace_path(self):
         res = normalize_workspace_path("subfolder/file.txt")
-        self.assertTrue(isinstance(res, Path))
+        self.assertIsInstance(res, Path)
 
     @patch("subprocess.run")
     def test_get_active_git_branch_success(self, mock_run):
