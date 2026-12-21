@@ -41,16 +41,16 @@ class TestVerifyMicroservices(unittest.TestCase):
         def get_side_effect(url, **kwargs):
             if url == "/health":
                 return health_resp
-            elif url == "/api/database":
+            if url == "/api/database":
                 return db_resp
-            elif url == "/api/models":
+            if url == "/api/models":
                 return models_resp
             return health_resp
 
         def post_side_effect(url, **kwargs):
             if url == "/api/parse-dataset":
                 return parse_resp
-            elif url == "/api/search":
+            if url == "/api/search":
                 return search_resp
             return MagicMock(status_code=200, json=lambda: {})
 
