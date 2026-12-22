@@ -6,11 +6,26 @@ from typing import List, Dict, Any
 HTTP_METHODS = {'get', 'post', 'put', 'delete', 'patch', 'options', 'head'}
 
 def compute_chunk_hash(text: str) -> str:
-    """Computes a SHA-256 hash fingerprint for chunk deduplication."""
+    """Computes a SHA-256 hash fingerprint for chunk deduplication.
+
+    Args:
+        text (str): The text content to hash.
+
+    Returns:
+        str: A 16-character hexadecimal hash string.
+    """
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
 
 def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict[str, Any]]:
-    """Smart parser for OpenAPI 3.x and Swagger 2.0 specifications."""
+    """Smart parser for OpenAPI 3.x and Swagger 2.0 specifications.
+
+    Args:
+        spec_data (Dict[str, Any]): Parsed OpenAPI specification dictionary.
+        source_name (str): The origin filename or source identifier.
+
+    Returns:
+        List[Dict[str, Any]]: A list of chunk dictionaries extracted from the specification.
+    """
     chunks = []
     api_title = spec_data.get('info', {}).get('title', 'Unknown API')
     api_version = spec_data.get('info', {}).get('version', '1.0')
@@ -60,7 +75,15 @@ def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict
     return chunks
 
 def chunk_postman_collection(collection_data: Dict[str, Any], source_name: str) -> List[Dict[str, Any]]:
-    """Smart parser for Postman Collection v2.x JSON exports."""
+    """Smart parser for Postman Collection v2.x JSON exports.
+
+    Args:
+        collection_data (Dict[str, Any]): Parsed Postman collection dictionary.
+        source_name (str): The origin filename or source identifier.
+
+    Returns:
+        List[Dict[str, Any]]: A list of chunk dictionaries extracted from the collection.
+    """
     chunks = []
     collection_name = collection_data.get('info', {}).get('name', 'Postman Collection')
 
@@ -105,7 +128,15 @@ def chunk_postman_collection(collection_data: Dict[str, Any], source_name: str) 
     return chunks
 
 def chunk_markdown_doc(content: str, source_name: str) -> List[Dict[str, Any]]:
-    """Smart hierarchical section chunker for API documentation guides."""
+    """Smart hierarchical section chunker for API documentation guides.
+
+    Args:
+        content (str): Raw string content of the markdown file.
+        source_name (str): The origin filename or source identifier.
+
+    Returns:
+        List[Dict[str, Any]]: A list of section chunk dictionaries.
+    """
     chunks = []
     sections = content.split('\n## ')
     
@@ -124,7 +155,15 @@ def chunk_markdown_doc(content: str, source_name: str) -> List[Dict[str, Any]]:
     return chunks
 
 def chunk_file_content(file_bytes: bytes, filename: str) -> List[Dict[str, Any]]:
-    """Dispatches parsing based on file content and extension."""
+    """Dispatches parsing based on file content and extension.
+
+    Args:
+        file_bytes (bytes): Raw bytes of the file to be parsed.
+        filename (str): Name of the file being processed.
+
+    Returns:
+        List[Dict[str, Any]]: A list of generated chunk dictionaries.
+    """
     if filename.endswith(('.yaml', '.yml')):
         try:
             data = yaml.safe_load(file_bytes.decode('utf-8'))
