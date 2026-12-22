@@ -773,13 +773,21 @@ def execute_repo_pr(
                 dest_file.write_text(normalized_code, encoding="utf-8", newline="\n")
 
                 if target_path.endswith(".py") and (is_new_file or is_test_expansion):
-                    test_ok, test_msg = run_local_python_test(repo_dir, target_path)
-                    if not test_ok:
-                        print(f"  [Retry] {test_msg}")
+                    test_status, test_msg = run_local_python_test(repo_dir, target_path)
+                    has_ci_workflow = (
+                        (repo_dir / ".github" / "workflows" / "ci.yml").is_file()
+                        or (repo_dir / ".github" / "workflows" / "ci.yaml").is_file()
+                    )
+                    if test_status == "failed" or (
+                        test_status == "skipped" and has_ci_workflow
+                    ):
+                        print(f"  [Retry] Test gate ({test_status}) for {target_path}: {test_msg}")
                         if previous_disk_content is None:
                             dest_file.unlink(missing_ok=True)
                         else:
                             dest_file.write_text(previous_disk_content, encoding="utf-8")
+                        if test_status == "skipped":
+                            applied_categories[source_path].add("unit-tests")
                         continue
 
                 _run_git(["add", target_path], cwd=repo_dir, env=git_env)

@@ -391,28 +391,43 @@ def splice_edited_block(
     return "".join(lines[:start_idx]) + block_text + "".join(lines[end_idx:])
 
 
-def run_local_python_test(repo_dir: Path, test_rel_path: str) -> tuple[bool, str]:
-    """Run a Python unit test file in repo_dir, ignoring missing third-party deps."""
+def run_local_python_test(repo_dir: Path, test_rel_path: str) -> tuple[str, str]:
+    """Run a Python test file via pytest (if installed) or unittest.
+
+    Returns ("passed" | "failed" | "skipped", detail_message).
+    """
     env = os.environ.copy()
     env["PYTHONPATH"] = str(repo_dir)
+
     proc = subprocess.run(
-        [sys.executable, "-m", "unittest", test_rel_path],
+        [sys.executable, "-m", "pytest", test_rel_path, "-q"],
         cwd=str(repo_dir),
         env=env,
         capture_output=True,
         text=True,
-        timeout=25,
+        timeout=30,
         check=False,
     )
+    if "No module named pytest" in proc.stderr:
+        proc = subprocess.run(
+            [sys.executable, "-m", "unittest", test_rel_path],
+            cwd=str(repo_dir),
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+
     if proc.returncode == 0:
-        return True, "unittest passed"
+        return "passed", "tests passed"
 
     combined = f"{proc.stdout}\n{proc.stderr}"
     if "ModuleNotFoundError:" in combined or "ImportError:" in combined:
-        return True, "skipped execution (repo dependency not installed in runner)"
+        return "skipped", "missing repo dependency in runner"
 
     tail = "\n".join(combined.strip().splitlines()[-8:])
-    return False, f"unittest failed: {tail}"
+    return "failed", f"tests failed: {tail}"
 
 
 def count_undefined_names_ruff(code: str, target_path: str) -> int | None:
