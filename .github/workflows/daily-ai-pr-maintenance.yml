@@ -64,7 +64,7 @@ jobs:
           TARGET_SELF_ONLY: 'false'
           INCLUDE_PRIVATE_REPOS: 'false'
           WINDOW_SLOTS: '3'
-          TARGET_REPOS_ALLOWLIST: 'ARCHON,KAVACH,Project-Naukri-Saaf-Job-Listings-Analysis,Project-Profitara-Retail-BI-Pipeline,VoltVaidya,grilli-fullstack-restaurant-reservation-system'
+          TARGET_REPOS_ALLOWLIST: 'ARCHON,KAVACH,Project-Naukri-Saaf-Job-Listings-Analysis,Project-Profitara-Retail-BI-Pipeline,VoltVaidya,grilli-fullstack-restaurant-reservation-system,work_manager_2.0'
           AUTO_MERGE: ${{ github.event.inputs.auto_merge || 'true' }}
           PR_COUNT_OVERRIDE: ${{ github.event.inputs.pr_count_override || 'auto' }}
           COMMIT_COUNT_OVERRIDE: ${{ github.event.inputs.commit_count_override || 'auto' }}

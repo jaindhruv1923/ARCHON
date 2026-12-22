@@ -304,6 +304,33 @@ def validate_generated_code(
         if not _check_balanced_parens(generated_code):
             return False, "Generated SQL has unbalanced parentheses."
 
+    elif suffix == ".js":
+        tmp_js = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                suffix=".js",
+                encoding="utf-8",
+                delete=False,
+            ) as handle:
+                handle.write(generated_code)
+                tmp_js = handle.name
+            proc = subprocess.run(
+                ["node", "--check", tmp_js],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            if proc.returncode != 0:
+                err_line = (proc.stderr or proc.stdout).strip().splitlines()[:3]
+                return False, f"node --check failed: {' | '.join(err_line)}"
+        except FileNotFoundError:
+            pass
+        finally:
+            if tmp_js and os.path.exists(tmp_js):
+                os.remove(tmp_js)
+
     return True, "ok"
 
 

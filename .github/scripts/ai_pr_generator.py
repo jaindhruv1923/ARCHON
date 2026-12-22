@@ -71,7 +71,8 @@ DEFAULT_ALLOWLIST = (
     "Project-Naukri-Saaf-Job-Listings-Analysis,"
     "Project-Profitara-Retail-BI-Pipeline,"
     "VoltVaidya,"
-    "grilli-fullstack-restaurant-reservation-system"
+    "grilli-fullstack-restaurant-reservation-system,"
+    "work_manager_2.0"
 )
 
 MAX_ATTEMPTS_PER_COMMIT = 3
