@@ -413,3 +413,37 @@ def run_local_python_test(repo_dir: Path, test_rel_path: str) -> tuple[bool, str
 
     tail = "\n".join(combined.strip().splitlines()[-8:])
     return False, f"unittest failed: {tail}"
+
+
+def count_undefined_names_ruff(code: str, target_path: str) -> int | None:
+    """Count F821 undefined-name errors via ruff if installed, else return None."""
+    if not target_path.endswith(".py"):
+        return None
+    tmp_file = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            suffix=".py",
+            encoding="utf-8",
+            delete=False,
+        ) as handle:
+            handle.write(code)
+            tmp_file = handle.name
+        proc = subprocess.run(
+            [sys.executable, "-m", "ruff", "check", "--select", "F821", "--quiet", tmp_file],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode == 0:
+            return 0
+        if "No module named ruff" in proc.stderr:
+            return None
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        return len(lines)
+    except Exception:
+        return None
+    finally:
+        if tmp_file and os.path.exists(tmp_file):
+            os.remove(tmp_file)

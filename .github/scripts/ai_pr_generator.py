@@ -44,6 +44,7 @@ from maint_github import (
     GitHubClient,
 )
 from maint_validators import (
+    count_undefined_names_ruff,
     extract_editable_block,
     is_test_file,
     resolve_test_target,
@@ -77,8 +78,13 @@ MAX_ATTEMPTS_PER_COMMIT = 3
 MIN_SOURCE_BYTES = 120
 MAX_SOURCE_BYTES = 260000
 MAX_FULL_FILE_LINES = 600
-MAX_PARALLEL_WORKERS = 2
-GEMINI_PACING_SECONDS = 3.0
+MAX_PARALLEL_WORKERS = 3
+GEMINI_PACING_SECONDS = 1.5
+
+CONVENTIONAL_PREFIX_RE = re.compile(
+    r"^(?:feat|fix|refactor|docs|test|perf|chore|style|ci|build)(?:\([^)]+\))?:\s*",
+    re.IGNORECASE,
+)
 
 
 class MaintenanceProposal(BaseModel):
@@ -119,8 +125,8 @@ def determine_daily_plan(
 ) -> tuple[int, int]:
     """Return (target_pr_count, target_commits_for_this_run).
 
-    Weekdays use a natural 4-quartile developer pace (4-30 commits/day);
-    weekends scale down naturally (1-14 commits/day) to keep realistic variance.
+    Weekdays target 20-58 genuine commits/day across 3 windows; weekends target
+    16-42 commits/day so the profile graph stays vividly green with natural spread.
     """
     pr_norm = (pr_override or "auto").strip().lower()
     commit_norm = (commit_override or "auto").strip().lower()
@@ -129,51 +135,48 @@ def determine_daily_plan(
 
     if pr_norm in ("", "auto") and commit_norm in ("", "auto"):
         if target_self_only:
-            commits = random.randint(2, 4)
+            commits = random.randint(5, 8)
             print(f"[Plan] Flagship repo mode: 1 PR with {commits} commits.")
             return 1, commits
 
-        day_rng = random.Random(f"{date_tag}-v3-plan")
+        day_rng = random.Random(f"{date_tag}-v4-plan")
         is_weekend = now_utc.weekday() >= 5
 
         if is_weekend:
             tier = day_rng.choices(
-                ["quiet", "casual", "sprint"],
-                weights=[65, 25, 10],
+                ["casual", "moderate", "sprint"],
+                weights=[35, 45, 20],
                 k=1,
             )[0]
-            if tier == "quiet":
-                daily_commits = day_rng.randint(1, 3)
-                if is_scheduled and slots >= 2 and now_utc.hour != 9:
-                    print("[Plan] Quiet weekend window skipped to keep natural pace.")
-                    return 0, 0
-                return 1, daily_commits
             if tier == "casual":
-                daily_commits = day_rng.randint(4, 7)
-                prs = 1 if slots >= 2 else 2
-            else:
-                daily_commits = day_rng.randint(10, 14)
+                daily_commits = day_rng.randint(16, 22)
+                prs = 2
+            elif tier == "moderate":
+                daily_commits = day_rng.randint(24, 32)
                 prs = 2 if slots >= 2 else 3
+            else:
+                daily_commits = day_rng.randint(34, 42)
+                prs = 3 if slots >= 2 else 4
         else:
             tier = day_rng.choices(
-                ["light", "moderate", "productive", "sprint"],
-                weights=[25, 35, 25, 15],
+                ["moderate", "productive", "heavy", "sprint"],
+                weights=[20, 35, 30, 15],
                 k=1,
             )[0]
-            if tier == "light":
-                daily_commits = day_rng.randint(4, 7)
-                prs = 1 if slots >= 2 else 2
-            elif tier == "moderate":
-                daily_commits = day_rng.randint(9, 14)
+            if tier == "moderate":
+                daily_commits = day_rng.randint(20, 26)
                 prs = 2 if slots >= 2 else 3
             elif tier == "productive":
-                daily_commits = day_rng.randint(16, 22)
+                daily_commits = day_rng.randint(30, 38)
                 prs = 2 if slots >= 2 else 3
+            elif tier == "heavy":
+                daily_commits = day_rng.randint(40, 48)
+                prs = 3 if slots >= 2 else 4
             else:
-                daily_commits = day_rng.randint(24, 30)
+                daily_commits = day_rng.randint(50, 58)
                 prs = 3 if slots >= 2 else 4
 
-        run_commits = max(1, round(daily_commits / slots))
+        run_commits = max(4, round(daily_commits / slots))
         prs = min(prs, run_commits)
         print(
             f"[Plan] Day '{tier}' profile (daily target ~{daily_commits} commits "
@@ -746,6 +749,21 @@ def execute_repo_pr(
                     print(f"  [Retry] Guardrail rejected {target_path}: {reason}")
                     continue
 
+                if target_path.endswith(".py"):
+                    new_f821 = count_undefined_names_ruff(final_code, target_path)
+                    if new_f821 is not None:
+                        orig_f821 = (
+                            0
+                            if is_new_file
+                            else (count_undefined_names_ruff(baseline_code, target_path) or 0)
+                        )
+                        if new_f821 > orig_f821:
+                            print(
+                                f"  [Retry] Guardrail rejected {target_path}: introduced "
+                                f"{new_f821 - orig_f821} undefined name(s) (F821)."
+                            )
+                            continue
+
                 dest_file = repo_dir / target_path
                 dest_file.parent.mkdir(parents=True, exist_ok=True)
                 normalized_code = final_code.rstrip("\r\n") + "\n"
@@ -775,7 +793,9 @@ def execute_repo_pr(
                     print(f"  [Retry] No effective diff for {target_path}.")
                     continue
 
-                subject = proposal.commit_summary.strip().rstrip(".")
+                subject = CONVENTIONAL_PREFIX_RE.sub(
+                    "", proposal.commit_summary.strip()
+                ).rstrip(".")
                 if len(subject) > 64:
                     subject = subject[:61].rstrip() + "..."
                 commit_msg = f"{category.commit_prefix}: {subject}"
@@ -900,7 +920,7 @@ def main() -> int:
     skip_jitter = os.environ.get("SKIP_JITTER", "false").strip().lower() == "true"
 
     if is_scheduled and not skip_jitter:
-        jitter_seconds = random.randint(45, 540)
+        jitter_seconds = random.randint(30, 240)
         print(f"[Schedule] Applying natural startup jitter ({jitter_seconds}s)...")
         time.sleep(jitter_seconds)
 
