@@ -30,12 +30,12 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(config.DATASET_DIR, config.ROOT_DIR / "dataset")
 
     def test_custom_env_vars(self):
-        env_vars = {
+        custom_env_vars = {
             "DATASET_DIR": "/custom/dataset",
             "PORT": "9090",
             "HOST": "127.0.0.1",
         }
-        with patch.dict(os.environ, env_vars, clear=True):
+        with patch.dict(os.environ, custom_env_vars, clear=True):
             import config
             importlib.reload(config)
             self.assertEqual(config.PORT, 9090)
@@ -43,8 +43,8 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(config.DATASET_DIR, Path("/custom/dataset"))
 
     def test_invalid_port_fallback(self):
-        env_vars = {"PORT": "invalid_port"}
-        with patch.dict(os.environ, env_vars, clear=True):
+        invalid_env_vars = {"PORT": "invalid_port"}
+        with patch.dict(os.environ, invalid_env_vars, clear=True):
             import config
             importlib.reload(config)
             self.assertEqual(config.PORT, 8002)
