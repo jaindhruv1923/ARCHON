@@ -32,6 +32,10 @@ class SearchEngine:
         except Exception as e:
             print(f"Warning: Could not initialize Chroma DB at {CHROMA_DB_DIR}: {e}")
 
+    @staticmethod
+    def _fallback_result(message: str) -> list:
+        return [{"rank": 1, "score": "N/A", "text": message}]
+
     def load_bm25(self):
         if not self.collection:
             return None, []
@@ -58,11 +62,11 @@ class SearchEngine:
             self.bm25, self.docs_texts = self.load_bm25()
             
             # Check if database needs seeding
-            if self.collection and self.collection.count() == 0:
+            count = self.collection.count() if self.collection else 0
+            if count == 0 and self.collection:
                 print("SearchEngine: Collection is empty. Ingesting dataset...")
                 self._seed_dataset()
             else:
-                count = self.collection.count() if self.collection else 0
                 print(f"SearchEngine: ChromaDB initialized with {count} chunks.")
                 
             self.ready = True
@@ -75,9 +79,10 @@ class SearchEngine:
             print(f"Dataset directory not found: {DATASET_DIR}")
             return
             
+        supported_extensions = ('.yaml', '.yml', '.json', '.md')
         all_chunks = []
         for filename in os.listdir(DATASET_DIR):
-            if filename.endswith(('.yaml', '.yml', '.json', '.md')):
+            if filename.endswith(supported_extensions):
                 file_path = os.path.join(DATASET_DIR, filename)
                 try:
                     chunks = chunk_file(file_path)
@@ -106,13 +111,14 @@ class SearchEngine:
     def search(self, query: str, top_k: int = 5) -> dict:
         """Executes BM25, Dense Vector, and Cross-Encoder re-ranking in parallel."""
         if not query or not isinstance(query, str) or not query.strip():
+            fallback = self._fallback_result("Invalid or empty query provided.")
             return {
-                "bm25": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}],
-                "dense": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}],
-                "cross_encoder": [{"rank": 1, "score": "N/A", "text": "Invalid or empty query provided."}]
+                "bm25": fallback,
+                "dense": fallback,
+                "cross_encoder": fallback
             }
 
-        top_k = max(1, top_k) if isinstance(top_k, int) and top_k > 0 else 5
+        top_k = top_k if isinstance(top_k, int) and top_k > 0 else 5
 
         # 1. BM25 Lexical Search
         bm25_results = []
@@ -128,7 +134,7 @@ class SearchEngine:
                         "text": self.docs_texts[idx]
                     })
         else:
-            bm25_results.append({"rank": 1, "score": "N/A", "text": "BM25 index not ready or dataset empty."})
+            bm25_results = self._fallback_result("BM25 index not ready or dataset empty.")
 
         # 2. Dense Vector Proximity Search
         dense_results = []
@@ -149,7 +155,7 @@ class SearchEngine:
                     })
                 top_docs = docs
         else:
-            dense_results.append({"rank": 1, "score": "N/A", "text": "Dense vector model loading or DB empty."})
+            dense_results = self._fallback_result("Dense vector model loading or DB empty.")
 
         # 3. Cross-Encoder Deep Attention Re-Ranking
         cross_results = []
@@ -164,7 +170,7 @@ class SearchEngine:
                     "text": doc
                 })
         else:
-            cross_results.append({"rank": 1, "score": "N/A", "text": "Cross-Encoder model loading or candidate pool empty."})
+            cross_results = self._fallback_result("Cross-Encoder model loading or candidate pool empty.")
 
         return {
             "bm25": bm25_results,
