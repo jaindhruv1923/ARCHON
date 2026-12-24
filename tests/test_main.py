@@ -21,7 +21,8 @@ class TestOrchestratorMain(unittest.TestCase):
         self.temp_path = Path(self.temp_dir.name).resolve()
 
     def tearDown(self):
-        self.temp_dir.cleanup()
+        if self.temp_dir is not None:
+            self.temp_dir.cleanup()
 
     def test_normalize_workspace_path(self):
         res = normalize_workspace_path("subfolder/file.txt")
@@ -138,7 +139,7 @@ class TestOrchestratorMain(unittest.TestCase):
         mock_root.name = self.temp_path.name
         mock_root.resolve.return_value = self.temp_path
 
-        res_delete = self.client.post("/api/workspace/delete", json={"path": "non_existent.txt"})
+        res_delete = self.client.post(" /api/workspace/delete", json={"path": "non_existent.txt"})
         self.assertGreaterEqual(res_delete.status_code, 400)
 
 if __name__ == "__main__":
