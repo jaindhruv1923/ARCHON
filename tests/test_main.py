@@ -39,6 +39,12 @@ class TestOrchestratorMain(unittest.TestCase):
         branch = get_active_git_branch(self.temp_path)
         self.assertEqual(branch, "main")
 
+    @patch("subprocess.run")
+    def test_get_active_git_branch_non_zero_exit(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=128, stdout="")
+        branch = get_active_git_branch(self.temp_path)
+        self.assertEqual(branch, "main")
+
     @patch("httpx.AsyncClient.get")
     def test_health_endpoint(self, mock_get):
         async def mock_resp(*args, **kwargs):
@@ -90,6 +96,27 @@ class TestOrchestratorMain(unittest.TestCase):
 
         res_delete = self.client.post("/api/workspace/delete", json={"path": "renamed.txt"})
         self.assertEqual(res_delete.status_code, 200)
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_create_directory(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+
+        res_create = self.client.post("/api/workspace/create", json={"path": "new_folder", "is_directory": True})
+        self.assertEqual(res_create.status_code, 200)
+        self.assertTrue((self.temp_path / "new_folder").is_dir())
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_read_non_existent_file(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+
+        res_read = self.client.get("/api/workspace/file?path=missing_file.txt")
+        self.assertGreaterEqual(res_read.status_code, 400)
 
 if __name__ == "__main__":
     unittest.main()
