@@ -38,7 +38,7 @@ class TestVerifyMicroservices(unittest.TestCase):
         models_resp.status_code = 200
         models_resp.json.return_value = {"models": ["gemma3:4b"]}
 
-        def get_side_effect(url, **kwargs):
+        def get_side_effect(url="", **kwargs):
             if url == "/health":
                 return health_resp
             if url == "/api/database":
@@ -47,7 +47,7 @@ class TestVerifyMicroservices(unittest.TestCase):
                 return models_resp
             return health_resp
 
-        def post_side_effect(url, **kwargs):
+        def post_side_effect(url="", **kwargs):
             if url == "/api/parse-dataset":
                 return parse_resp
             if url == "/api/search":
@@ -73,7 +73,11 @@ class TestVerifyMicroservices(unittest.TestCase):
         else:
             importlib.import_module("scripts.verify_microservices")
 
-        base_urls = [call.kwargs.get("base_url") for call in mock_client_cls.call_args_list]
+        base_urls = [
+            (call.kwargs or {}).get("base_url")
+            or (call.args[0] if getattr(call, "args", None) else None)
+            for call in mock_client_cls.call_args_list
+        ]
         self.assertIn("http://localhost:8002", base_urls)
         self.assertIn("http://localhost:8001", base_urls)
         self.assertIn("http://localhost:8000", base_urls)
@@ -83,6 +87,8 @@ class TestVerifyMicroservices(unittest.TestCase):
         mock_client = MagicMock()
         mock_client_cls.return_value.__enter__.return_value = mock_client
         mock_client.get.side_effect = Exception("Connection refused")
+        mock_client.post.side_effect = Exception("Connection refused")
+        mock_client.stream.side_effect = Exception("Connection refused")
 
         import importlib
 
