@@ -19,7 +19,8 @@ class TestConfig(unittest.TestCase):
 
     def tearDown(self):
         os.environ.clear()
-        os.environ.update(self.original_env)
+        if getattr(self, "original_env", None) is not None:
+            os.environ.update(self.original_env)
 
     def test_default_config(self):
         with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", return_value=False):
@@ -50,7 +51,7 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(config.PORT, 8002)
 
     def test_docker_dataset_dir_fallback(self):
-        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", side_effect=lambda p: p == "/dataset"):
+        with patch.dict(os.environ, {}, clear=True), patch("os.path.exists", side_effect=lambda p: str(p) == "/dataset"):
             import config
             importlib.reload(config)
             self.assertEqual(config.DATASET_DIR, Path("/dataset"))

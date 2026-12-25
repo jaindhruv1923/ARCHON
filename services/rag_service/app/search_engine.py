@@ -1,3 +1,4 @@
+import logging
 import os
 import uuid
 import numpy as np
@@ -14,6 +15,8 @@ from .config import (
     CROSS_ENCODER_MODEL, 
     DEFAULT_COLLECTION_NAME
 )
+
+logger = logging.getLogger(__name__)
 
 class SearchEngine:
     def __init__(self):
@@ -32,76 +35,84 @@ class SearchEngine:
             self.chroma_client = chromadb.PersistentClient(path=str(CHROMA_DB_DIR))
             self.collection = self.chroma_client.get_or_create_collection(name=DEFAULT_COLLECTION_NAME)
         except Exception as e:
-            print(f"Warning: Could not initialize Chroma DB at {CHROMA_DB_DIR}: {e}")
+            logger.warning(f"Warning: Could not initialize Chroma DB at {CHROMA_DB_DIR}: {e}")
 
     def load_bm25(self):
         if not self.collection:
             return None, [], []
         try:
             all_docs = self.collection.get()
-            texts = all_docs.get('documents', [])
-            metas = all_docs.get('metadatas', [])
+            texts = all_docs.get('documents', []) or []
+            metas = all_docs.get('metadatas', []) or []
             if not texts:
                 return None, [], []
-            tokenized_corpus = [doc.lower().split(" ") for doc in texts]
+            tokenized_corpus = [doc.lower().split(" ") for doc in texts if isinstance(doc, str)]
             return BM25Okapi(tokenized_corpus), texts, metas
         except Exception as e:
-            print(f"Error loading BM25 index: {e}")
+            logger.error(f"Error loading BM25 index: {e}")
             return None, [], []
 
     def initialize_models_and_data(self):
         """Loads neural models and auto-syncs with Ingestion Service if empty."""
         try:
-            print(f"RAG Service: Loading Embedding Model ({EMBEDDING_MODEL})...")
+            logger.info(f"RAG Service: Loading Embedding Model ({EMBEDDING_MODEL})...")
             self.encoder = SentenceTransformer(EMBEDDING_MODEL)
             
-            print(f"RAG Service: Loading Cross-Encoder ({CROSS_ENCODER_MODEL})...")
+            logger.info(f"RAG Service: Loading Cross-Encoder ({CROSS_ENCODER_MODEL})...")
             self.cross_encoder = CrossEncoder(CROSS_ENCODER_MODEL)
             
             self.bm25, self.docs_texts, self.docs_metas = self.load_bm25()
             
             # Check if database needs seeding from Ingestion Service
             if self.collection and self.collection.count() == 0:
-                print("RAG Service: ChromaDB is empty. Syncing with Ingestion Service...")
+                logger.info("RAG Service: ChromaDB is empty. Syncing with Ingestion Service...")
                 self.sync_with_ingestion_service()
             else:
                 count = self.collection.count() if self.collection else 0
-                print(f"RAG Service: ChromaDB initialized with {count} chunks.")
+                logger.info(f"RAG Service: ChromaDB initialized with {count} chunks.")
                 
             self.ready = True
-            print("RAG Service: Ready.")
+            logger.info("RAG Service: Ready.")
         except Exception as e:
-            print(f"RAG Service Initialization Failed: {e}")
+            logger.error(f"RAG Service Initialization Failed: {e}")
 
     def sync_with_ingestion_service(self):
         """Calls Ingestion Service to retrieve all parsed dataset chunks and embeds them."""
         try:
+            base_url = INGESTION_SERVICE_URL.rstrip('/')
             with httpx.Client(timeout=30.0) as client:
-                resp = client.post(f"{INGESTION_SERVICE_URL}/api/parse-dataset")
+                resp = client.post(f"{base_url}/api/parse-dataset")
                 if resp.status_code == 200:
                     data = resp.json()
-                    chunks = data.get("chunks", [])
+                    chunks = data.get("chunks", []) if isinstance(data, dict) else []
                     if chunks:
                         self.ingest_chunks(chunks)
-                        print(f"RAG Service: Successfully synced {len(chunks)} chunks from Ingestion Service.")
+                        logger.info(f"RAG Service: Successfully synced {len(chunks)} chunks from Ingestion Service.")
                 else:
-                    print(f"Ingestion service responded with status {resp.status_code}")
+                    logger.warning(f"Ingestion service responded with status {resp.status_code}")
         except Exception as e:
-            print(f"Could not connect to Ingestion Service at {INGESTION_SERVICE_URL}: {e}")
+            logger.error(f"Could not connect to Ingestion Service at {INGESTION_SERVICE_URL}: {e}")
 
     def ingest_chunks(self, chunks: List[Dict[str, Any]]) -> int:
         """Ingests structured chunks into ChromaDB with dense embeddings and rebuilds BM25 index."""
         if not chunks or not self.collection:
             return 0
 
-        texts = [c["text"] for c in chunks]
+        valid_chunks = [
+            c for c in chunks 
+            if isinstance(c, dict) and isinstance(c.get("text"), str) and c.get("text").strip()
+        ]
+        if not valid_chunks:
+            return 0
+
+        texts = [c["text"] for c in valid_chunks]
         metas = [{
-            "source": c.get("source", "unknown"),
-            "api_title": c.get("api_title", "API"),
-            "endpoint": c.get("endpoint", ""),
-            "hash": c.get("hash", "")
-        } for c in chunks]
-        ids = [str(uuid.uuid4()) for _ in chunks]
+            "source": str(c.get("source", "unknown")),
+            "api_title": str(c.get("api_title", "API")),
+            "endpoint": str(c.get("endpoint", "")),
+            "hash": str(c.get("hash", ""))
+        } for c in valid_chunks]
+        ids = [str(uuid.uuid4()) for _ in valid_chunks]
 
         # Generate dense embeddings
         embeddings = self.encoder.encode(texts).tolist() if self.encoder else None
@@ -121,7 +132,7 @@ class SearchEngine:
             )
 
         self.bm25, self.docs_texts, self.docs_metas = self.load_bm25()
-        return len(chunks)
+        return len(valid_chunks)
 
     def search(self, query: str, top_k: int = 5) -> Dict[str, Any]:
         """Executes Hybrid Lexical (BM25) + Dense Vector + MS-Marco Cross-Encoder Re-ranking."""

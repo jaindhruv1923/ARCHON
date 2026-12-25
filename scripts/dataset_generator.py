@@ -73,8 +73,9 @@ def generate_dataset() -> None:
     Raises:
         IOError: If writing to the dataset directory fails.
     """
+    os.makedirs("dataset", exist_ok=True)
     with open("dataset/payments_v2.yaml", "w") as f:
-        f.write(payments_yaml)
+        f.write(payments_yaml.strip())
 
     print("Dataset generated successfully in ./dataset/")
 

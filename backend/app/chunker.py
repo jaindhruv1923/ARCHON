@@ -4,7 +4,15 @@ import os
 from typing import List, Dict, Any
 
 def chunk_openapi(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
-    """Chunks OpenAPI 3.0 and Swagger 2.0 specs by individual endpoint."""
+    """Chunks OpenAPI 3.0 and Swagger 2.0 specs by individual endpoint.
+
+    Args:
+        data (Dict[str, Any]): The parsed OpenAPI or Swagger specification data.
+        file_path (str): The path to the source file being chunked.
+
+    Returns:
+        List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
+    """
     chunks = []
     title = data.get('info', {}).get('title', 'API Spec')
     paths = data.get('paths', {})
@@ -26,7 +34,15 @@ def chunk_openapi(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
     return chunks
 
 def chunk_postman(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
-    """Chunks Postman collections by individual request item."""
+    """Chunks Postman collections by individual request item.
+
+    Args:
+        data (Dict[str, Any]): The parsed Postman collection data.
+        file_path (str): The path to the source file being chunked.
+
+    Returns:
+        List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
+    """
     chunks = []
     title = data.get('info', {}).get('name', 'Postman Collection')
     
@@ -52,7 +68,15 @@ def chunk_postman(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
     return chunks
 
 def chunk_markdown(text: str, file_path: str) -> List[Dict[str, str]]:
-    """Chunks Markdown documentation semantically by Header (H2)."""
+    """Chunks Markdown documentation semantically by Header (H2).
+
+    Args:
+        text (str): The raw text content of the Markdown file.
+        file_path (str): The path to the source file being chunked.
+
+    Returns:
+        List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
+    """
     chunks = []
     sections = text.split('\n## ')
     title = sections[0].replace('# ', '').strip() if sections else 'Documentation'
@@ -72,7 +96,14 @@ def chunk_markdown(text: str, file_path: str) -> List[Dict[str, str]]:
     return chunks
 
 def chunk_file(file_path: str) -> List[Dict[str, str]]:
-    """Intelligent router that determines the parsing strategy based on file type and schema."""
+    """Intelligent router that determines the parsing strategy based on file type and schema.
+
+    Args:
+        file_path (str): The path to the file to be parsed and chunked.
+
+    Returns:
+        List[Dict[str, str]]: A list of chunk dictionaries generated from the file content.
+    """
     if not os.path.exists(file_path):
         print(f"File not found: {file_path}")
         return []
