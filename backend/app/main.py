@@ -37,9 +37,9 @@ class QueryRequest(BaseModel):
 
 @app.get("/api/models")
 async def get_models() -> Dict[str, Any]:
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(timeout=5.0) as client:
         try:
-            response = await client.get(f"{OLLAMA_URL}/api/tags", timeout=5.0)
+            response = await client.get(f"{OLLAMA_URL}/api/tags")
             models = [m["name"] for m in response.json().get("models", [])]
             return {"models": models}
         except Exception:
@@ -148,14 +148,14 @@ Provide production-ready code examples with correct endpoints, headers, and requ
                                 chunk = json_module.loads(line)
                                 token = chunk.get("response", "")
                                 if token:
-                                    yield f"data: {json_module.dumps({'token': token})}\\n\\n"
+                                    yield f"data: {json_module.dumps({'token': token})}\n\n"
                                 if chunk.get("done", False):
-                                    yield f"data: {json_module.dumps({'done': True})}\\n\\n"
+                                    yield f"data: {json_module.dumps({'done': True})}\n\n"
                                     break
                             except json_module.JSONDecodeError:
                                 continue
             except Exception as e:
                 err_msg = str(e) if str(e) else repr(e)
-                yield f"data: {json_module.dumps({'error': f'Ollama Connection Error: {err_msg}'})}\\n\\n"
+                yield f"data: {json_module.dumps({'error': f'Ollama Connection Error: {err_msg}'})}\n\n"
 
     return StreamingResponse(token_stream(), media_type="text/event-stream")
