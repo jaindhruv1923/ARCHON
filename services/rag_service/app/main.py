@@ -34,6 +34,11 @@ class IngestRequest(BaseModel):
 
 @app.get("/health")
 def health():
+    """Checks the health and readiness status of the RAG microservice.
+
+    Returns:
+        dict: A dictionary containing service status, name, readiness flag, and indexed chunk count.
+    """
     return {
         "status": "healthy",
         "service": "rag_service",
@@ -43,12 +48,26 @@ def health():
 
 @app.post("/api/search")
 def search(req: SearchRequest):
-    """Executes hybrid retrieval and neural re-ranking across BM25 and ChromaDB."""
+    """Executes hybrid retrieval and neural re-ranking across BM25 and ChromaDB.
+
+    Args:
+        req (SearchRequest): The search request body containing the query string and top_k parameter.
+
+    Returns:
+        dict: Search results matching the query.
+    """
     return engine.search(req.query, top_k=req.top_k)
 
 @app.post("/api/ingest")
 def ingest(req: IngestRequest):
-    """Ingests newly parsed chunks from Ingestion Service into ChromaDB and BM25 index."""
+    """Ingests newly parsed chunks from Ingestion Service into ChromaDB and BM25 index.
+
+    Args:
+        req (IngestRequest): The ingestion request containing a list of chunks to ingest.
+
+    Returns:
+        dict: Status message with ingested count and total count.
+    """
     count = engine.ingest_chunks(req.chunks)
     return {
         "status": "success",
@@ -58,7 +77,11 @@ def ingest(req: IngestRequest):
 
 @app.post("/api/sync")
 def sync_dataset():
-    """Triggers dataset synchronization with Ingestion Service."""
+    """Triggers dataset synchronization with Ingestion Service.
+
+    Returns:
+        dict: Status message with total count after synchronization.
+    """
     engine.sync_with_ingestion_service()
     return {
         "status": "success",
@@ -67,7 +90,11 @@ def sync_dataset():
 
 @app.get("/api/database")
 def get_database():
-    """Returns indexed documents and metadata for diagnostic inspection."""
+    """Returns indexed documents and metadata for diagnostic inspection.
+
+    Returns:
+        dict: A dictionary containing fixed chunks, semantic chunks, and total count, or an error description if uninitialized.
+    """
     try:
         if not engine.collection:
             return {"error": "Database not initialized", "fixed_chunks": [], "semantic_chunks": []}
