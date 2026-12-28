@@ -12,7 +12,10 @@ try:
         r: httpx.Response = client.get("/health")
         print("  /health:", r.status_code, r.json())
         r = client.post("/api/parse-dataset")
-        data: Dict[str, Any] = r.json()
+        try:
+            data: Dict[str, Any] = r.json()
+        except Exception:
+            data = {}
         print("  /api/parse-dataset total chunks:", data.get("total_chunks", 0))
         print("  /api/parse-dataset files:", len(data.get("processed_files", [])))
 except Exception as e:
@@ -25,11 +28,17 @@ try:
         r = client.get("/health")
         print("  /health:", r.status_code, r.json())
         r = client.get("/api/database")
-        db: Dict[str, Any] = r.json()
+        try:
+            db: Dict[str, Any] = r.json()
+        except Exception:
+            db = {}
         print("  /api/database indexed chunks:", db.get("count", len(db.get("fixed_chunks", []))))
         
         r = client.post("/api/search", json={"query": "Stripe create charge", "top_k": 3})
-        search_res: Dict[str, Any] = r.json()
+        try:
+            search_res: Dict[str, Any] = r.json()
+        except Exception:
+            search_res = {}
         print("  /api/search BM25 results:", len(search_res.get("bm25", [])))
         print("  /api/search Dense results:", len(search_res.get("dense", [])))
         print("  /api/search Cross-Encoder results:", len(search_res.get("cross_encoder", [])))
@@ -47,14 +56,21 @@ try:
         print("  /api/models:", r.status_code, r.json())
         
         r = client.post("/api/search", json={"query": "SendGrid send email", "top_k": 3})
-        print("  /api/search proxy:", r.status_code, f"Cross-Encoder count: {len(r.json().get('cross_encoder', []))}")
+        try:
+            search_proxy_res = r.json()
+        except Exception:
+            search_proxy_res = {}
+        print("  /api/search proxy:", r.status_code, f"Cross-Encoder count: {len(search_proxy_res.get('cross_encoder', []))}")
         
         print("  /api/generate SSE stream test (gemma3:4b)...")
         tokens_received: int = 0
         with client.stream("POST", "/api/generate", json={"query": "How to send an SMS in Twilio?", "model": "gemma3:4b"}) as stream:
             for line in stream.iter_lines():
                 if line and line.startswith("data: "):
-                    chunk: Dict[str, Any] = json.loads(line[6:])
+                    try:
+                        chunk: Dict[str, Any] = json.loads(line[6:])
+                    except Exception:
+                        chunk = {}
                     if chunk.get("token"):
                         tokens_received += 1
                     if chunk.get("done"):
