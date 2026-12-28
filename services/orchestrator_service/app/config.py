@@ -1,5 +1,12 @@
 import os
 
+"""
+Configuration module for the orchestrator service.
+
+Loads environment variables for network binding, downstream microservice URLs,
+and default model selection.
+"""
+
 PORT: int = int(os.getenv("PORT", "8000"))
 HOST: str = os.getenv("HOST", "0.0.0.0")
 
