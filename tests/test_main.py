@@ -142,5 +142,26 @@ class TestOrchestratorMain(unittest.TestCase):
         res_delete = self.client.post(" /api/workspace/delete", json={"path": "non_existent.txt"})
         self.assertGreaterEqual(res_delete.status_code, 400)
 
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_rename_non_existent_file(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+
+        res_rename = self.client.post("/api/workspace/rename", json={"old_path": "missing.txt", "new_path": "target.txt"})
+        self.assertGreaterEqual(res_rename.status_code, 400)
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_save_invalid_path(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+        mock_root.startswith.side_effect = lambda s: str(self.temp_path).startswith(str(s))
+
+        res_save = self.client.post("/api/workspace/file", json={"path": "../outside.txt", "content": "malicious"})
+        self.assertGreaterEqual(res_save.status_code, 400)
+
 if __name__ == "__main__":
     unittest.main()
