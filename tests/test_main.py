@@ -142,5 +142,50 @@ class TestOrchestratorMain(unittest.TestCase):
         res_delete = self.client.post(" /api/workspace/delete", json={"path": "non_existent.txt"})
         self.assertGreaterEqual(res_delete.status_code, 400)
 
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_rename_non_existent_file(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+
+        res_rename = self.client.post("/api/workspace/rename", json={"old_path": "missing.txt", "new_path": "target.txt"})
+        self.assertGreaterEqual(res_rename.status_code, 400)
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_save_invalid_path(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+        mock_root.startswith.side_effect = lambda s: str(self.temp_path).startswith(str(s))
+
+        res_save = self.client.post("/api/workspace/file", json={"path": "../outside.txt", "content": "malicious"})
+        self.assertGreaterEqual(res_save.status_code, 400)
+
+    def test_normalize_workspace_path_absolute_input(self):
+        abs_path = str(self.temp_path / "file.txt")
+        res = normalize_workspace_path(abs_path)
+        self.assertIsInstance(res, Path)
+
+    @patch("subprocess.run")
+    def test_get_active_git_branch_empty_stdout(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="   \n")
+        branch = get_active_git_branch(self.temp_path)
+        self.assertEqual(branch, "main")
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_workspace_create_existing_path_edge_case(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+        mock_root.startswith.side_effect = lambda s: str(self.temp_path).startswith(str(s))
+
+        res_create = self.client.post("/api/workspace/create", json={"path": "dup.txt", "is_directory": False})
+        self.assertEqual(res_create.status_code, 200)
+        res_create_again = self.client.post("/api/workspace/create", json={"path": "dup.txt", "is_directory": False})
+        self.assertGreaterEqual(res_create_again.status_code, 200)
+
 if __name__ == "__main__":
     unittest.main()

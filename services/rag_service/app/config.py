@@ -10,7 +10,11 @@ CHROMA_DB_DIR = DATA_DIR / "chroma_db"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 CHROMA_DB_DIR.mkdir(parents=True, exist_ok=True)
 
-PORT = int(os.getenv("PORT", "8001"))
+try:
+    PORT = int(os.getenv("PORT", "8001"))
+except (ValueError, TypeError):
+    PORT = 8001
+
 HOS_T = os.getenv("HOST", "0.0.0.0")
 
 INGESTION_SERVICE_URL = os.getenv("INGESTION_SERVICE_URL", "http://localhost:8002")
