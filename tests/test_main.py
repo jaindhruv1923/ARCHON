@@ -187,5 +187,27 @@ class TestOrchestratorMain(unittest.TestCase):
         res_create_again = self.client.post("/api/workspace/create", json={"path": "dup.txt", "is_directory": False})
         self.assertGreaterEqual(res_create_again.status_code, 200)
 
+    def test_open_workspace_project_not_found(self):
+        res = self.client.post("/api/workspace/open-project", json={"path": "/non/existent/path/xyz123", "create_if_missing": False})
+        self.assertEqual(res.status_code, 400)
+
+    def test_terminal_exec_empty_command(self):
+        res = self.client.post("/api/terminal/exec", json={"command": "  "})
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data["stdout"], "")
+        self.assertEqual(data["exit_code"], 0)
+
+    @patch("app.main.ACTIVE_WORKSPACE_ROOT")
+    def test_apply_agent_edit_access_denied(self, mock_root):
+        mock_root.__truediv__.side_effect = lambda p: (self.temp_path / p).resolve()
+        mock_root.__str__.return_value = str(self.temp_path)
+        mock_root.name = self.temp_path.name
+        mock_root.resolve.return_value = self.temp_path
+        mock_root.startswith.side_effect = lambda s: str(self.temp_path).startswith(str(s))
+
+        res = self.client.post("/api/agent/apply-edit", json={"path": "../outside.txt", "content": "test"})
+        self.assertEqual(res.status_code, 403)
+
 if __name__ == "__main__":
     unittest.main()
