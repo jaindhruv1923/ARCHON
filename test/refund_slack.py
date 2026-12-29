@@ -11,11 +11,18 @@ import base64
 
 def send_sms(to_number: str, from_number: str, message: str) -> bool:
     """
-    Sends an SMS message through Twilio
-    :param to_number: Recipient phone number in E.164 format
-    :param from_number: Your Twilio verified sender number
-    :param message: Text of the message
-    :return: True if successful, False otherwise
+    Sends an SMS message through Twilio.
+
+    Args:
+        to_number (str): Recipient phone number in E.164 format.
+        from_number (str): Your Twilio verified sender number.
+        message (str): Text of the message to send.
+
+    Returns:
+        bool: True if successful, False otherwise.
+
+    Raises:
+        requests.RequestException: If the network request fails.
     """
     if not to_number or not from_number or not message:
         print("Error sending SMS: missing required parameter(s).")

@@ -37,6 +37,11 @@ class SearchEngine:
         return [{"rank": 1, "score": "N/A", "text": message}]
 
     def load_bm25(self):
+        """Loads and indexes documents from ChromaDB for BM25 lexical search.
+
+        Returns:
+            tuple: A tuple containing the BM25Okapi instance and a list of document texts, or (None, []) on failure.
+        """
         if not self.collection:
             return None, []
         try:
@@ -109,7 +114,15 @@ class SearchEngine:
             self.bm25, self.docs_texts = self.load_bm25()
 
     def search(self, query: str, top_k: int = 5) -> dict:
-        """Executes BM25, Dense Vector, and Cross-Encoder re-ranking in parallel."""
+        """Executes BM25, Dense Vector, and Cross-Encoder re-ranking in parallel.
+
+        Args:
+            query (str): The search query string.
+            top_k (int): Number of top results to return for each search mechanism.
+
+        Returns:
+            dict: A dictionary containing lists of results for 'bm25', 'dense', and 'cross_encoder'.
+        """
         if not query or not isinstance(query, str) or not query.strip():
             fallback = self._fallback_result("Invalid or empty query provided.")
             return {
