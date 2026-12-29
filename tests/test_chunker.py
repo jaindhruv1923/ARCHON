@@ -32,15 +32,15 @@ except ImportError:
 class TestComputeChunkHash(unittest.TestCase):
     def test_hash_length_and_determinism(self):
         text = "sample text content"
-        h1 = compute_chunk_hash(text)
-        h2 = compute_chunk_hash(text)
-        self.assertEqual(len(h1), 16)
-        self.assertEqual(h1, h2)
+        hash_one = compute_chunk_hash(text)
+        hash_two = compute_chunk_hash(text)
+        self.assertEqual(len(hash_one), 16)
+        self.assertEqual(hash_one, hash_two)
 
     def test_different_inputs_produce_different_hashes(self):
-        h1 = compute_chunk_hash("text A")
-        h2 = compute_chunk_hash("text B")
-        self.assertNotEqual(h1, h2)
+        hash_one = compute_chunk_hash("text A")
+        hash_two = compute_chunk_hash("text B")
+        self.assertNotEqual(hash_one, hash_two)
 
 
 class TestChunkOpenAPISpec(unittest.TestCase):
