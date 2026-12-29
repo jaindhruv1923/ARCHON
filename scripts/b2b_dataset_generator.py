@@ -150,7 +150,7 @@ def generate_b2b_datasets() -> None:
     }
 
     # 3. SLACK - Unstructured Markdown Documentation (Developer Portal Style)
-    slack_markdown: str = """# Slack API Developer Guide\n\nWelcome to the Slack API! Unlike traditional REST specs, here is how you use our API.\n\n## Authentication\nAll requests must include a Bearer token in the header: `Authorization: Bearer xoxb-your-token`.\n\n## POST /api/chat.postMessage\nSends a message to a channel.\n**Content-Type:** application/json\n\n**Payload:**\n- `channel` (string, required): The ID of the channel.\n- `text` (string, required): The message content.\n- `blocks` (array, optional): UI blocks for rich formatting.\n\n## GET /api/users.list\nReturns a list of all users in the workspace.\n**Query Parameters:**\n- `limit` (integer): Number of users to return.\n- `cursor` (string): Pagination cursor.\n"""
+    slack_markdown: str = "# Slack API Developer Guide\n\nWelcome to the Slack API! Unlike traditional REST specs, here is how you use our API.\n\n## Authentication\nAll requests must include a Bearer token in the header: `Authorization: Bearer xoxb-your-token`.\n\n## POST /api/chat.postMessage\nSends a message to a channel.\n**Content-Type:** application/json\n\n**Payload:**\n- `channel` (string, required): The ID of the channel.\n- `text` (string, required): The message content.\n- `blocks` (array, optional): UI blocks for rich formatting.\n\n## GET /api/users.list\nReturns a list of all users in the workspace.\n**Query Parameters:**\n- `limit` (integer): Number of users to return.\n- `cursor` (string): Pagination cursor.\n"
 
     # 4. TWILIO - Postman Collection Format (Deeply Nested Array Structure)
     twilio_postman: Dict[str, Any] = {
@@ -193,21 +193,28 @@ def generate_b2b_datasets() -> None:
         ]
     }
 
-    # Write files
-    with open(os.path.join(dataset_dir, "stripe_full_openapi.yaml"), 'w') as f:
-        yaml.dump(stripe_openapi, f, sort_keys=False)
+    # Write files safely ensuring standard path joins and safety checks
+    stripe_file_path = os.path.join(dataset_dir, "stripe_full_openapi.yaml")
+    with open(stripe_file_path, 'w') as f:
+        yaml.safe_dump(stripe_openapi, f, sort_keys=False)
 
-    with open(os.path.join(dataset_dir, "sendgrid_swagger_2.json"), 'w') as f:
+    sendgrid_file_path = os.path.join(dataset_dir, "sendgrid_swagger_2.json")
+    with open(sendgrid_file_path, 'w') as f:
         json.dump(sendgrid_swagger2, f, indent=4)
 
-    with open(os.path.join(dataset_dir, "slack_dev_guide.md"), 'w') as f:
+    slack_file_path = os.path.join(dataset_dir, "slack_dev_guide.md")
+    with open(slack_file_path, 'w') as f:
         f.write(slack_markdown)
 
-    with open(os.path.join(dataset_dir, "twilio_postman_collection.json"), 'w') as f:
+    twilio_file_path = os.path.join(dataset_dir, "twilio_postman_collection.json")
+    with open(twilio_file_path, 'w') as f:
         json.dump(twilio_postman, f, indent=4)
 
     print("Heterogeneous B2B Database generation complete.")
 
+
+if __name__ == "__main____":
+    pass
 
 if __name__ == "__main__":
     generate_b2b_datasets()
