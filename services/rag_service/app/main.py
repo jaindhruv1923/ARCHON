@@ -56,6 +56,10 @@ def search(req: SearchRequest):
     Returns:
         dict: Search results matching the query.
     """
+    if not req.query or not req.query.strip():
+        raise HTTPException(status_code=400, detail="Query string cannot be empty")
+    if req.top_k <= 0:
+        raise HTTPException(status_code=400, detail="top_k must be a positive integer")
     return engine.search(req.query, top_k=req.top_k)
 
 @app.post("/api/ingest")
