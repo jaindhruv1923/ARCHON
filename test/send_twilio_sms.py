@@ -9,12 +9,19 @@ import os
 import requests
 
 def send_sms(to_number, from_number, message):
-    """
-    Sends an SMS message through Twilio
-    :param to_number: Recipient phone number in E.164 format
-    :param from_number: Your Twilio verified sender number
-    :param message: Text of the message
-    :return: True if successful, False otherwise
+    """Sends an SMS message through Twilio.
+
+    Args:
+        to_number (str): Recipient phone number in E.164 format.
+        from_number (str): Your Twilio verified sender number.
+        message (str): Text of the message.
+
+    Returns:
+        bool: True if successful, False otherwise.
+
+    Edge Cases:
+        Returns False immediately if any required parameter is missing or empty.
+        Catches all request exceptions and returns False on network or API failures.
     """
     if not to_number or not from_number or not message:
         print("Error sending SMS: Missing required parameters")
