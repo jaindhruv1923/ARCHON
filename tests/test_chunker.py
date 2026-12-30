@@ -30,6 +30,8 @@ except ImportError:
 
 
 class TestComputeChunkHash(unittest.TestCase):
+    """Tests for the compute_chunk_hash utility function."""
+
     def test_hash_length_and_determinism(self):
         text = "sample text content"
         hash_one = compute_chunk_hash(text)
@@ -44,6 +46,8 @@ class TestComputeChunkHash(unittest.TestCase):
 
 
 class TestChunkOpenAPISpec(unittest.TestCase):
+    """Tests for parsing and chunking OpenAPI specification data."""
+
     def test_valid_openapi_spec(self):
         spec = {
             "info": {"title": "User API", "version": "2.0"},
@@ -88,6 +92,8 @@ class TestChunkOpenAPISpec(unittest.TestCase):
 
 
 class TestChunkPostmanCollection(unittest.TestCase):
+    """Tests for parsing and chunking Postman collections."""
+
     def test_valid_postman_collection(self):
         collection = {
             "info": {"name": "Test Collection"},
@@ -125,6 +131,8 @@ class TestChunkPostmanCollection(unittest.TestCase):
 
 
 class TestChunkMarkdownDoc(unittest.TestCase):
+    """Tests for parsing and chunking markdown documentation."""
+
     def test_markdown_chunking(self):
         content = "# Overview\nIntro text\n## Section 1\nDetails 1\n## Section 2\nDetails 2"
         chunks = chunk_markdown_doc(content, "docs.md")
@@ -135,6 +143,8 @@ class TestChunkMarkdownDoc(unittest.TestCase):
 
 
 class TestChunkFileContent(unittest.TestCase):
+    """Tests for dispatcher function chunk_file_content across different file types."""
+
     def test_yaml_openapi(self):
         yaml_data = b"info:\n  title: YAML API\npaths:\n  /health:\n    get:\n      summary: Health check\n"
         chunks = chunk_file_content(yaml_data, "api.yaml")
