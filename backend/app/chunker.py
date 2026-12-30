@@ -14,21 +14,27 @@ def chunk_openapi(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
         List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
     """
     chunks = []
-    title = data.get('info', {}).get('title', 'API Spec')
-    paths = data.get('paths', {})
+    info = data.get('info') if isinstance(data, dict) else None
+    title = info.get('title', 'API Spec') if isinstance(info, dict) else 'API Spec'
+    paths = data.get('paths') if isinstance(data, dict) else None
+    if not isinstance(paths, dict):
+        return []
     
     for path, methods in paths.items():
+        if not isinstance(methods, dict):
+            continue
         for method, details in methods.items():
-            if method.lower() not in ['get', 'post', 'put', 'delete', 'patch', 'options', 'head']:
+            if not isinstance(method, str) or method.lower() not in ['get', 'post', 'put', 'delete', 'patch', 'options', 'head']:
                 continue
+            details_dict = details if isinstance(details, dict) else {}
             chunk_text = f"API Spec: {title}\nEndpoint: {method.upper()} {path}\n"
-            chunk_text += f"Summary: {details.get('summary', '')}\n"
+            chunk_text += f"Summary: {details_dict.get('summary', '')}\n"
             chunk_text += f"Definition: {json.dumps(details)}\n"
             
             chunks.append({
                 "text": chunk_text,
                 "source": os.path.basename(file_path),
-                "endpoint": path,
+                "endpoint": str(path),
                 "method": method.upper()
             })
     return chunks
@@ -44,12 +50,22 @@ def chunk_postman(data: Dict[str, Any], file_path: str) -> List[Dict[str, str]]:
         List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
     """
     chunks = []
-    title = data.get('info', {}).get('name', 'Postman Collection')
+    info = data.get('info') if isinstance(data, dict) else None
+    title = info.get('name', 'Postman Collection') if isinstance(info, dict) else 'Postman Collection'
+    items = data.get('item') if isinstance(data, dict) else None
+    if not isinstance(items, list):
+        return []
     
-    for item in data.get('item', []):
+    for item in items:
+        if not isinstance(item, dict):
+            continue
         name = item.get('name', 'Request')
-        req = item.get('request', {})
+        req = item.get('request')
+        if not isinstance(req, dict):
+            req = {}
         method = req.get('method', 'GET')
+        if not isinstance(method, str):
+            method = 'GET'
         
         url_obj = req.get('url', {})
         url = url_obj.get('raw', '') if isinstance(url_obj, dict) else str(url_obj)
@@ -78,6 +94,8 @@ def chunk_markdown(text: str, file_path: str) -> List[Dict[str, str]]:
         List[Dict[str, str]]: A list of chunk dictionaries containing text, source, endpoint, and method.
     """
     chunks = []
+    if not text or not isinstance(text, str):
+        return chunks
     sections = text.split('\n## ')
     title = sections[0].replace('# ', '').strip() if sections else 'Documentation'
     

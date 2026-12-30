@@ -37,6 +37,14 @@ class QueryRequest(BaseModel):
 
 @app.get("/api/models")
 async def get_models() -> Dict[str, Any]:
+    """Retrieve available AI models from the Ollama backend.
+
+    Returns:
+        Dict[str, Any]: A dictionary containing a list of model name strings.
+
+    Raises:
+        None: Falls back to default model list if connection fails.
+    """
     async with httpx.AsyncClient(timeout=5.0) as client:
         try:
             response = await client.get(f"{OLLAMA_URL}/api/tags")
@@ -47,6 +55,14 @@ async def get_models() -> Dict[str, Any]:
 
 @app.get("/api/database")
 def get_database() -> Dict[str, Any]:
+    """Retrieve all stored documents and chunks from the search database.
+
+    Returns:
+        Dict[str, Any]: Dictionary containing fixed and semantic chunk lists, or error message.
+
+    Raises:
+        None: Catches internal exceptions and returns error dictionary.
+    """
     try:
         if not engine.collection:
             return {"error": "Database not initialized"}
@@ -70,6 +86,17 @@ def get_database() -> Dict[str, Any]:
 
 @app.post("/api/upload")
 async def upload_document(file: UploadFile = File(...)) -> Dict[str, Any]:
+    """Upload and ingest an API specification or document file.
+
+    Args:
+        file (UploadFile): The document file uploaded via multipart form data.
+
+    Returns:
+        Dict[str, Any]: Ingestion status message and parsed chunk texts.
+
+    Raises:
+        HTTPException: If an error occurs during file processing or storage.
+    """
     temp_path = f"temp_{uuid.uuid4()}_{file.filename}"
     with open(temp_path, "wb") as f:
         f.write(await file.read())
@@ -113,10 +140,32 @@ async def upload_document(file: UploadFile = File(...)) -> Dict[str, Any]:
 
 @app.post("/api/search")
 def run_search(req: QueryRequest) -> Dict[str, Any]:
+    """Execute a hybrid search query against the documentation store.
+
+    Args:
+        req (QueryRequest): The search query request payload.
+
+    Returns:
+        Dict[str, Any]: Ranked search results matching the query.
+
+    Raises:
+        None: Relies on internal SearchEngine error handling.
+    """
     return engine.search(req.query, top_k=5)
 
 @app.post("/api/generate")
 async def generate(req: QueryRequest) -> StreamingResponse:
+    """Generate a streamed LLM response augmented with relevant documentation context.
+
+    Args:
+        req (QueryRequest): The generation request containing query and model.
+
+    Returns:
+        StreamingResponse: An SSE text/event-stream response yielding generated tokens.
+
+    Raises:
+        None: Streams connection error events within the event stream on failure.
+    """
     search_results = engine.search(req.query, top_k=3)
     cross_results = search_results.get("cross_encoder", [])
     valid_chunks = [c["text"] for c in cross_results if "text" in c and c.get("score") != "N/A"]

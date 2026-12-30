@@ -159,6 +159,10 @@ class TestChunkFileContent(unittest.TestCase):
         self.assertEqual(len(chunks), 1)
         self.assertEqual(chunks[0]["endpoint"], "General")
 
+    def test_empty_file_content(self):
+        chunks = chunk_file_content(b"", "empty.txt")
+        self.assertEqual(len(chunks), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
