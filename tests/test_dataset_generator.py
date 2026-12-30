@@ -13,6 +13,8 @@ class TestDatasetGenerator(unittest.TestCase):
     @patch('builtins.open', new_callable=mock_open)
     @patch('builtins.print')
     def test_generate_dataset(self, mock_print, mock_file_open, mock_makedirs):
+        if payments_yaml is None:
+            raise ValueError("payments_yaml is required and cannot be None")
         generate_dataset()
         mock_makedirs.assert_called_once_with("dataset", exist_ok=True)
         mock_file_open.assert_called_once_with("dataset/payments_v2.yaml", "w")
