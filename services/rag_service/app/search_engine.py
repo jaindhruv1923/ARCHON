@@ -38,6 +38,14 @@ class SearchEngine:
             logger.warning(f"Warning: Could not initialize Chroma DB at {CHROMA_DB_DIR}: {e}")
 
     def load_bm25(self):
+        """Loads the BM25 Okapi index and documents from the ChromaDB collection.
+
+        Returns:
+            Tuple containing:
+                - BM25Okapi instance or None if unavailable.
+                - List of document texts.
+                - List of document metadata dictionaries.
+        """
         if not self.collection:
             return None, [], []
         try:
@@ -94,7 +102,14 @@ class SearchEngine:
             logger.error(f"Could not connect to Ingestion Service at {INGESTION_SERVICE_URL}: {e}")
 
     def ingest_chunks(self, chunks: List[Dict[str, Any]]) -> int:
-        """Ingests structured chunks into ChromaDB with dense embeddings and rebuilds BM25 index."""
+        """Ingests structured chunks into ChromaDB with dense embeddings and rebuilds BM25 index.
+
+        Args:
+            chunks: A list of dictionaries containing text and metadata for each chunk.
+
+        Returns:
+            int: The number of successfully ingested valid chunks.
+        """
         if not chunks or not self.collection:
             return 0
 
@@ -135,7 +150,15 @@ class SearchEngine:
         return len(valid_chunks)
 
     def search(self, query: str, top_k: int = 5) -> Dict[str, Any]:
-        """Executes Hybrid Lexical (BM25) + Dense Vector + MS-Marco Cross-Encoder Re-ranking."""
+        """Executes Hybrid Lexical (BM25) + Dense Vector + MS-Marco Cross-Encoder Re-ranking.
+
+        Args:
+            query: The search text query string.
+            top_k: The number of top results to return.
+
+        Returns:
+            Dict containing search results categorized by bm25, dense, cross_encoder, and candidate_count.
+        """
         # 1. BM25 Lexical Search
         bm25_results = []
         bm25_candidates = []
