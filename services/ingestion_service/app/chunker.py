@@ -14,6 +14,8 @@ def compute_chunk_hash(text: str) -> str:
     Returns:
         str: A 16-character hexadecimal hash string.
     """
+    if not isinstance(text, str):
+        text = str(text) if text is not None else ""
     return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
 
 def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict[str, Any]]:
@@ -26,16 +28,23 @@ def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict
     Returns:
         List[Dict[str, Any]]: A list of chunk dictionaries extracted from the specification.
     """
+    if not isinstance(spec_data, dict):
+        return []
+
     chunks = []
-    api_title = spec_data.get('info', {}).get('title', 'Unknown API')
-    api_version = spec_data.get('info', {}).get('version', '1.0')
-    paths = spec_data.get('paths', {})
+    info = spec_data.get('info')
+    info_dict = info if isinstance(info, dict) else {}
+    api_title = info_dict.get('title') or 'Unknown API'
+    api_version = info_dict.get('version') or '1.0'
+    paths = spec_data.get('paths')
+    if not isinstance(paths, dict):
+        return []
 
     for path, methods in paths.items():
         if not isinstance(methods, dict):
             continue
         for method, details in methods.items():
-            if method.lower() not in HTTP_METHODS:
+            if not isinstance(method, str) or method.lower() not in HTTP_METHODS:
                 continue
             if not isinstance(details, dict):
                 continue
@@ -54,7 +63,7 @@ def chunk_openapi_spec(spec_data: Dict[str, Any], source_name: str) -> List[Dict
                 f"Summary: {summary}\n"
             )
             if tags:
-                chunk_content += f"Category: {', '.join(tags)}\n"
+                chunk_content += f"Category: {', '.join(tags) if isinstance(tags, list) else str(tags)}\n"
             if description:
                 chunk_content += f"Description: {description}\n"
             if parameters:
@@ -84,20 +93,29 @@ def chunk_postman_collection(collection_data: Dict[str, Any], source_name: str) 
     Returns:
         List[Dict[str, Any]]: A list of chunk dictionaries extracted from the collection.
     """
+    if not isinstance(collection_data, dict):
+        return []
+
     chunks = []
-    collection_name = collection_data.get('info', {}).get('name', 'Postman Collection')
+    info = collection_data.get('info')
+    info_dict = info if isinstance(info, dict) else {}
+    collection_name = info_dict.get('name') or 'Postman Collection'
 
     def parse_items(items: list, folder_name: str = ""):
+        if not isinstance(items, list):
+            return
         for item in items:
-            if 'item' in item:
+            if not isinstance(item, dict):
+                continue
+            if 'item' in item and isinstance(item.get('item'), list):
                 # Sub-folder
-                sub_folder = f"{folder_name}/{item.get('name', '')}" if folder_name else item.get('name', '')
+                sub_folder = f"{folder_name}/{item.get('name', '')}" if folder_name else str(item.get('name', ''))
                 parse_items(item['item'], sub_folder)
-            elif 'request' in item:
+            elif 'request' in item and isinstance(item.get('request'), dict):
                 req = item['request']
                 method = req.get('method', 'GET')
                 url_data = req.get('url', {})
-                url_raw = url_data.get('raw', '') if isinstance(url_data, dict) else str(url_data)
+                url_raw = url_data.get('raw', '') if isinstance(url_data, dict) else str(url_data or '')
                 description = req.get('description', item.get('name', ''))
                 headers = req.get('header', [])
                 body = req.get('body', {})
@@ -137,6 +155,9 @@ def chunk_markdown_doc(content: str, source_name: str) -> List[Dict[str, Any]]:
     Returns:
         List[Dict[str, Any]]: A list of section chunk dictionaries.
     """
+    if not isinstance(content, str) or not content.strip():
+        return []
+
     chunks = []
     sections = content.split('\n## ')
     
@@ -164,6 +185,11 @@ def chunk_file_content(file_bytes: bytes, filename: str) -> List[Dict[str, Any]]
     Returns:
         List[Dict[str, Any]]: A list of generated chunk dictionaries.
     """
+    if not file_bytes:
+        return []
+
+    filename = filename or "unknown"
+
     if filename.endswith(('.yaml', '.yml')):
         try:
             data = yaml.safe_load(file_bytes.decode('utf-8'))
@@ -184,13 +210,17 @@ def chunk_file_content(file_bytes: bytes, filename: str) -> List[Dict[str, Any]]
             pass
 
     if filename.endswith(('.md', '.txt')):
-        return chunk_markdown_doc(file_bytes.decode('utf-8'), filename)
+        try:
+            return chunk_markdown_doc(file_bytes.decode('utf-8'), filename)
+        except Exception:
+            pass
 
     # Fallback to plain text split
+    text_content = file_bytes.decode('utf-8', errors='ignore')
     return [{
         "source": filename,
         "api_title": filename,
         "endpoint": "General",
-        "hash": compute_chunk_hash(file_bytes.decode('utf-8', errors='ignore')),
-        "text": file_bytes.decode('utf-8', errors='ignore')
+        "hash": compute_chunk_hash(text_content),
+        "text": text_content
     }]

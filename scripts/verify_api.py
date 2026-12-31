@@ -1,29 +1,41 @@
 import httpx
 import json
 
-with httpx.Client(base_url="http://localhost:8003", timeout=10.0) as client:
-    # 1. Models
-    print("1. Testing /api/models:")
-    r = client.get("/api/models")
-    print(r.status_code, r.json())
+def verify_endpoints() -> None:
+    """Verifies the functionality of core ARCHON API endpoints.
 
-    # 2. Database
-    print("\n2. Testing /api/database:")
-    r = client.get("/api/database")
-    data = r.json()
-    print("Fixed chunks:", len(data.get("fixed_chunks", [])))
-    print("Semantic chunks:", len(data.get("semantic_chunks", [])))
+    Sends test requests to the /api/models, /api/database, and /api/search
+    endpoints using an HTTP client, printing diagnostic status and data counts.
 
-    # 3. Search
-    print("\n3. Testing /api/search:")
-    r = client.post("/api/search", json={"query": "stripe create customer charge", "model": "gemma3:4b"})
-    search_data = r.json()
-    print("BM25 top count:", len(search_data.get("bm25", [])))
-    print("Dense top count:", len(search_data.get("dense", [])))
-    print("Reranked top count:", len(search_data.get("reranked", [])))
-    reranked = search_data.get("reranked")
-    if reranked:
-        print("Top reranked chunk score:", reranked[0].get("score"))
-        print("Top reranked snippet:", reranked[0].get("text", "")[:120], "...")
+    Raises:
+        httpx.HTTPError: If any network request fails or times out.
+    """
+    with httpx.Client(base_url="http://localhost:8003", timeout=10.0) as client:
+        # 1. Models
+        print("1. Testing /api/models:")
+        r = client.get("/api/models")
+        print(r.status_code, r.json())
 
-    print("\nALL_API_ENDPOINTS_FUNCTIONAL_SUCCESS")
+        # 2. Database
+        print("\n2. Testing /api/database:")
+        r = client.get("/api/database")
+        data = r.json()
+        print("Fixed chunks:", len(data.get("fixed_chunks", [])))
+        print("Semantic chunks:", len(data.get("semantic_chunks", [])))
+
+        # 3. Search
+        print("\n3. Testing /api/search:")
+        r = client.post("/api/search", json={"query": "stripe create customer charge", "model": "gemma3:4b"})
+        search_data = r.json()
+        print("BM25 top count:", len(search_data.get("bm25", [])))
+        print("Dense top count:", len(search_data.get("dense", [])))
+        print("Reranked top count:", len(search_data.get("reranked", [])))
+        reranked = search_data.get("reranked")
+        if reranked:
+            print("Top reranked chunk score:", reranked[0].get("score"))
+            print("Top reranked snippet:", reranked[0].get("text", "")[:120], "...")
+
+        print("\nALL_API_ENDPOINTS_FUNCTIONAL_SUCCESS")
+
+if __name__ == "__main__":
+    verify_endpoints()
