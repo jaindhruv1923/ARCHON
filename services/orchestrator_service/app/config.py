@@ -7,7 +7,11 @@ Loads environment variables for network binding, downstream microservice URLs,
 and default model selection.
 """
 
-PORT: int = int(os.getenv("PORT", "8000"))
+try:
+    PORT: int = int(os.getenv("PORT", "8000"))
+except ValueError:
+    PORT: int = 8000
+
 HOST: str = os.getenv("HOST", "0.0.0.0")
 
 RAG_SERVICE_URL: str = os.getenv("RAG_SERVICE_URL", "http://localhost:8001")
