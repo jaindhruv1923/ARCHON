@@ -34,12 +34,13 @@ export const metadata: Metadata = {
  * @returns The root HTML structure wrapping the application layout.
  */
 export default function RootLayout({ children }: LayoutProps<"/">) {
+  const safeChildren = children ?? null;
   return (
     <html
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">{safeChildren}</body>
     </html>
   );
 }
