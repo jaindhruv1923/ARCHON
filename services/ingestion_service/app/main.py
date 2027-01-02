@@ -48,8 +48,12 @@ async def parse_file(file: UploadFile = File(...)) -> Dict[str, Any]:
         Dict[str, Any]: A dictionary containing parsing status, filename, chunk count, and chunks.
 
     Edge Cases:
+        Raises an HTTPException with status 400 if filename is missing or empty.
         Raises an HTTPException with status 500 if reading or parsing the file fails.
     """
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Filename missing or empty")
+
     try:
         content_bytes = await file.read()
         chunks = chunk_file_content(content_bytes, file.filename)
